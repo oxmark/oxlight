@@ -457,6 +457,9 @@ impl Grammar {
                 }
             }
             ListKind::Patterns => {
+                if let RuleKind::Match { regex, .. } = &rule.kind {
+                    list.push(regex.clone());
+                }
                 if let Some((patterns, _)) = rule.patterns() {
                     let mut path = vec![id];
                     for &p in patterns {
