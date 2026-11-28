@@ -1,4 +1,4 @@
-use oxlight::{HighlightOptions, Highlighter};
+use oxlight::{HighlightOptions, Highlighter, Language};
 
 fn highlighter() -> Highlighter {
     let mut highlighter = Highlighter::new();
@@ -38,4 +38,33 @@ fn direct_match_injection_can_override_a_host_pattern() {
         scopes(&highlighter, "host", "tag"),
         ["source.host", "keyword.injected"]
     );
+}
+
+#[test]
+fn tied_injections_follow_declaration_order_in_json_objects_and_arrays() {
+    let json = r#"{
+        "name": "host",
+        "scopeName": "source.host",
+        "injections": {
+            "L:source.host": { "patterns": [{ "match": "tag", "name": "keyword.first" }] },
+            "L:source": { "patterns": [{ "match": "tag", "name": "keyword.second" }] }
+        }
+    }"#;
+
+    let other = r#"{"name":"other","scopeName":"source.other"}"#;
+    let registrations = [
+        vec![Language::from_json(json).unwrap()],
+        Language::many_from_json(json).unwrap(),
+        Language::many_from_json(&format!("[{other}, {json}]")).unwrap(),
+    ];
+    for languages in registrations {
+        let mut highlighter = highlighter();
+        for language in languages {
+            highlighter.load_language(language);
+        }
+        assert_eq!(
+            scopes(&highlighter, "host", "tag"),
+            ["source.host", "keyword.first"]
+        );
+    }
 }
