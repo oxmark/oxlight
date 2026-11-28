@@ -301,7 +301,7 @@ fn multi_theme_tokens(
             tokenize_with_theme(highlighter, code, &options.lang, theme, options).map(|r| r.0)
         })
         .collect::<Result<_>>()?;
-    let synced = sync_themes_tokenization(per_theme);
+    let synced = sync_themes_tokenization(&per_theme);
     let order: Vec<&str> = sorted.iter().map(|(c, _)| c.as_str()).collect();
 
     let line_count = synced[0].len();
@@ -309,10 +309,10 @@ fn multi_theme_tokens(
     for line in 0..line_count {
         let mut out_line = Vec::with_capacity(synced[0][line].len());
         for (idx, first) in synced[0][line].iter().enumerate() {
-            let variants: Vec<&ThemedToken> = synced.iter().map(|t| &t[line][idx]).collect();
+            let variants: Vec<&ThemedToken> = synced.iter().map(|t| t[line][idx].token).collect();
             out_line.push(ThemedToken {
-                content: first.content.clone(),
-                offset: first.offset,
+                content: first.token.content[first.start..first.end].to_owned(),
+                offset: first.token.offset + first.start,
                 html_style: Some(flat_token_variants(
                     &variants,
                     &order,
@@ -320,7 +320,7 @@ fn multi_theme_tokens(
                     default_color,
                     rendering,
                 )),
-                scopes: first.scopes.clone(),
+                scopes: first.token.scopes.clone(),
                 ..Default::default()
             });
         }
@@ -454,39 +454,41 @@ fn flat_token_variants(
     merged
 }
 
+struct TokenSpan<'a> {
+    token: &'a ThemedToken,
+    start: usize,
+    end: usize,
+}
+
 /// Port of `syncThemesTokenization`: splits tokens so that every theme has the
 /// same token boundaries.
-fn sync_themes_tokenization(themes: Vec<Vec<Vec<ThemedToken>>>) -> Vec<Vec<Vec<ThemedToken>>> {
+fn sync_themes_tokenization(themes: &[Lines]) -> Vec<Vec<Vec<TokenSpan<'_>>>> {
     let count = themes.len();
-    let mut out: Vec<Vec<Vec<ThemedToken>>> = vec![Vec::new(); count];
-    let line_count = themes[0].len();
-    for i in 0..line_count {
+    let mut out: Vec<Vec<Vec<TokenSpan<'_>>>> = (0..count).map(|_| Vec::new()).collect();
+    for i in 0..themes[0].len() {
         let lines: Vec<&Vec<ThemedToken>> = themes.iter().map(|t| &t[i]).collect();
-        let mut out_lines: Vec<Vec<ThemedToken>> = vec![Vec::new(); count];
-        let mut indexes = vec![0usize; count];
-        let mut current: Vec<Option<ThemedToken>> =
-            lines.iter().map(|l| l.first().cloned()).collect();
-        while current.iter().all(Option::is_some) {
-            let min = current
+        let mut out_lines: Vec<Vec<TokenSpan<'_>>> = (0..count).map(|_| Vec::new()).collect();
+        // Each theme tracks the current token and the bytes already emitted from it.
+        let mut cursors = vec![(0, 0); count];
+        while let Some(len) =
+            lines
                 .iter()
-                .map(|t| t.as_ref().map_or(0, |t| t.content.len()))
-                .min()
-                .unwrap_or(0);
+                .zip(&cursors)
+                .try_fold(usize::MAX, |min, (line, &(index, start))| {
+                    line.get(index)
+                        .map(|token| min.min(token.content.len() - start))
+                })
+        {
             for n in 0..count {
-                let token = current[n].take().unwrap_or_default();
-                if token.content.len() == min {
-                    out_lines[n].push(token);
-                    indexes[n] += 1;
-                    current[n] = lines[n].get(indexes[n]).cloned();
+                let (index, start) = cursors[n];
+                let token = &lines[n][index];
+                let end = start + len;
+                out_lines[n].push(TokenSpan { token, start, end });
+                cursors[n] = if end == token.content.len() {
+                    (index + 1, 0)
                 } else {
-                    let mut head = token.clone();
-                    head.content = token.content[..min].to_string();
-                    out_lines[n].push(head);
-                    let mut tail = token.clone();
-                    tail.content = token.content[min..].to_string();
-                    tail.offset = token.offset + min;
-                    current[n] = Some(tail);
-                }
+                    (index, end)
+                };
             }
         }
         for (n, line) in out_lines.into_iter().enumerate() {

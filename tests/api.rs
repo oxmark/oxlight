@@ -228,3 +228,80 @@ fn highlighter_can_be_shared_between_threads() {
         assert!(handle.join().unwrap().contains(&format!("f{i}")));
     }
 }
+
+#[test]
+fn multiple_themes_align_different_unicode_token_boundaries() {
+    let mut h = Highlighter::new();
+    h.load_language_json(
+        r#"{
+          "name": "sample",
+          "scopeName": "source.sample",
+          "patterns": [
+            { "match": "é", "name": "letter.accented" },
+            { "match": "🦀", "name": "symbol.crab" },
+            { "match": "x", "name": "letter.ascii" }
+          ]
+        }"#,
+    )
+    .unwrap();
+    h.load_theme_json(
+        r##"{
+          "name": "accented",
+          "colors": { "editor.foreground": "#aaaaaa" },
+          "tokenColors": [{ "scope": "letter.accented,symbol.crab", "settings": { "foreground": "#ff0000" } }]
+        }"##,
+    )
+    .unwrap();
+    h.load_theme_json(
+        r##"{
+          "name": "ascii",
+          "colors": { "editor.foreground": "#bbbbbb" },
+          "tokenColors": [{ "scope": "symbol.crab,letter.ascii", "settings": { "foreground": "#0000ff" } }]
+        }"##,
+    )
+    .unwrap();
+    h.load_theme_json(r##"{ "name": "flat", "colors": { "editor.foreground": "#cccccc" } }"##)
+        .unwrap();
+
+    let mut options = HighlightOptions::with_themes(
+        "sample",
+        [("light", "accented"), ("dark", "ascii"), ("flat", "flat")],
+    );
+    options.tokenize_time_limit = None;
+    let repetitions = 1_000;
+    let code = format!("{}\r\n\r\né🦀x", "é🦀x".repeat(repetitions));
+    let result = h.code_to_tokens(&code, &options).unwrap();
+    assert_eq!(result.tokens.len(), 3);
+    assert!(result.tokens[1].is_empty());
+
+    let expected = [
+        (
+            "é",
+            0,
+            "color:#FF0000;--shiki-dark:#BBBBBB;--shiki-flat:#CCCCCC",
+        ),
+        (
+            "🦀",
+            2,
+            "color:#FF0000;--shiki-dark:#0000FF;--shiki-flat:#CCCCCC",
+        ),
+        (
+            "x",
+            6,
+            "color:#AAAAAA;--shiki-dark:#0000FF;--shiki-flat:#CCCCCC",
+        ),
+    ];
+    for (line, start, repeats) in [
+        (&result.tokens[0], 0, repetitions),
+        (&result.tokens[2], 7 * repetitions + 4, 1),
+    ] {
+        assert_eq!(line.len(), 3 * repeats);
+        for (chunk, tokens) in line.chunks_exact(3).enumerate() {
+            for (token, (content, offset, style)) in tokens.iter().zip(expected) {
+                assert_eq!(token.content, content);
+                assert_eq!(token.offset, start + 7 * chunk + offset);
+                assert_eq!(token.style_string(), style);
+            }
+        }
+    }
+}
