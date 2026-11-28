@@ -159,44 +159,44 @@ impl Theme {
                 .iter()
                 .find(|s| s.name.as_deref().is_none_or(str::is_empty) && scope_is_falsy(&s.scope));
             let global_style = global.and_then(|g| g.settings.as_ref());
-            let mut new_fg = global_style
+            fg = global_style
                 .and_then(|s| s.foreground.clone())
-                .filter(|s| !s.is_empty());
-            let mut new_bg = global_style
+                .filter(|s| !s.is_empty())
+                .or(fg)
+                .or_else(|| {
+                    colors
+                        .get("editor.foreground")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                });
+            bg = global_style
                 .and_then(|s| s.background.clone())
-                .filter(|s| !s.is_empty());
-            if new_fg.is_none() {
-                new_fg = colors
-                    .get("editor.foreground")
-                    .filter(|s| !s.is_empty())
-                    .cloned();
-            }
-            if new_bg.is_none() {
-                new_bg = colors
-                    .get("editor.background")
-                    .filter(|s| !s.is_empty())
-                    .cloned();
-            }
-            let light = kind == "light";
-            fg = Some(new_fg.unwrap_or_else(|| {
-                if light {
-                    VSCODE_FALLBACK_EDITOR_FG_LIGHT
-                } else {
-                    VSCODE_FALLBACK_EDITOR_FG_DARK
-                }
-                .to_string()
-            }));
-            bg = Some(new_bg.unwrap_or_else(|| {
-                if light {
-                    VSCODE_FALLBACK_EDITOR_BG_LIGHT
-                } else {
-                    VSCODE_FALLBACK_EDITOR_BG_DARK
-                }
-                .to_string()
-            }));
+                .filter(|s| !s.is_empty())
+                .or(bg)
+                .or_else(|| {
+                    colors
+                        .get("editor.background")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                });
         }
-        let fg = fg.unwrap_or_default();
-        let bg = bg.unwrap_or_default();
+        let light = kind == "light";
+        let fg = fg.unwrap_or_else(|| {
+            if light {
+                VSCODE_FALLBACK_EDITOR_FG_LIGHT
+            } else {
+                VSCODE_FALLBACK_EDITOR_FG_DARK
+            }
+            .to_string()
+        });
+        let bg = bg.unwrap_or_else(|| {
+            if light {
+                VSCODE_FALLBACK_EDITOR_BG_LIGHT
+            } else {
+                VSCODE_FALLBACK_EDITOR_BG_DARK
+            }
+            .to_string()
+        });
         let first_is_global = settings
             .first()
             .is_some_and(|s| s.settings.is_some() && scope_is_falsy(&s.scope));
@@ -850,6 +850,49 @@ mod tests {
         let first = theme.textmate.root.match_scope("string.first");
         let second = theme.textmate.root.match_scope("string.second");
         assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
+    }
+
+    #[test]
+    fn normalizes_explicit_and_fallback_theme_colors() {
+        let editor_fallback = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "colors":{"editor.foreground":"#222222","editor.background":"#333333"}
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(editor_fallback.fg, "#111111");
+        assert_eq!(editor_fallback.bg, "#333333");
+
+        let light_fallback =
+            Theme::from_json(r##"{"name":"t","type":"light","bg":"#222222"}"##).unwrap();
+        assert_eq!(light_fallback.fg, "#333333");
+        assert_eq!(light_fallback.bg, "#222222");
+
+        let global_fallback = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "colors":{"editor.background":"#333333"},
+                "settings":[{"settings":{"foreground":"#444444"}}]
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(global_fallback.fg, "#444444");
+        assert_eq!(global_fallback.bg, "#333333");
+
+        let explicit = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "bg":"#222222",
+                "settings":[{"settings":{"foreground":"#444444","background":"#555555"}}]
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(explicit.fg, "#111111");
+        assert_eq!(explicit.bg, "#222222");
     }
 
     #[test]
