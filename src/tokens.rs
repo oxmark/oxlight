@@ -141,7 +141,6 @@ pub(crate) fn tokenize_with_theme(
     }
     let grammar = highlighter.grammar(&lang)?;
     let tm = &theme.textmate;
-    let color_map = tm.color_map();
     let mut state: Option<Arc<StateStack>> = None;
     let mut out = Vec::new();
     for (line, line_offset) in split_lines(code) {
@@ -180,13 +179,9 @@ pub(crate) fn tokenize_with_theme(
             if start >= end {
                 continue;
             }
-            let color = color_map
-                .get(token.attributes.foreground as usize)
-                .map(|c| {
-                    theme
-                        .replace_color(c, &options.color_replacements)
-                        .to_string()
-                });
+            let color = theme
+                .token_color(token.attributes.foreground, &options.color_replacements)
+                .map(str::to_owned);
             tokens.push(ThemedToken {
                 content: line[start..end].to_string(),
                 offset: line_offset + start,

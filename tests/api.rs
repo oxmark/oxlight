@@ -130,6 +130,52 @@ fn vscode_theme_with_non_hex_colors() {
 }
 
 #[test]
+fn non_hex_theme_colors_do_not_replace_real_hex_or_alias_runtime_keys() {
+    let mut h = rust_highlighter();
+    h.load_theme_json(
+        r##"{
+            "name":"placeholder",
+            "fg":"var(--fg)",
+            "bg":"#ffffff",
+            "colorReplacements":{"#00000002":"blue"},
+            "tokenColors":[
+                {"scope":"keyword","settings":{"foreground":"#00000001"}},
+                {"scope":"constant.numeric","settings":{"foreground":"#00000002"}}
+            ]
+        }"##,
+    )
+    .unwrap();
+    let code = "let x = 1";
+    let mut options = HighlightOptions::new("rust", "placeholder");
+    let result = h.code_to_tokens(code, &options).unwrap();
+    let color = |result: &oxlight::TokensResult, content: &str| {
+        result.tokens[0]
+            .iter()
+            .find(|token| token.content.trim() == content)
+            .unwrap()
+            .color
+            .clone()
+    };
+    assert_eq!(color(&result, "let").as_deref(), Some("#00000001"));
+    assert_eq!(color(&result, "x").as_deref(), Some("var(--fg)"));
+    assert_eq!(color(&result, "1").as_deref(), Some("blue"));
+
+    options
+        .color_replacements
+        .insert("#00000002".into(), "green".into());
+    options
+        .color_replacements
+        .insert("#00000003".into(), "red".into());
+    options
+        .color_replacements
+        .insert("var(--fg)".into(), "orange".into());
+    let result = h.code_to_tokens(code, &options).unwrap();
+    assert_eq!(result.fg, "orange");
+    assert_eq!(color(&result, "x").as_deref(), Some("var(--fg)"));
+    assert_eq!(color(&result, "1").as_deref(), Some("green"));
+}
+
+#[test]
 fn color_replacements_option() {
     let h = rust_highlighter();
     let mut options = HighlightOptions::new("rust", "github-dark");

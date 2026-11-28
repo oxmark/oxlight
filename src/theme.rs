@@ -3,7 +3,7 @@
 //! The scope matching is a port of `theme.ts` from vscode-textmate. The
 //! normalization follows `normalizeTheme` from Shiki.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::{Map, Value};
@@ -215,21 +215,33 @@ impl Theme {
             );
         }
 
-        // Colors that are not hex (like CSS variables) are replaced by
-        // placeholders, and restored through `color_replacements`.
+        let setting_colors = settings
+            .iter()
+            .filter_map(|setting| setting.settings.as_ref())
+            .flat_map(|style| [&style.foreground, &style.background])
+            .flatten();
+        let reserved_colors: HashSet<String> = setting_colors
+            .chain(colors.values())
+            .chain([&fg, &bg])
+            .chain(color_replacements.keys())
+            .filter(|color| is_valid_hex_color(color) && color.len() == 9)
+            .map(|color| color.to_ascii_lowercase())
+            .collect();
+
+        // TextMate requires hex colors even when a theme uses CSS variables.
         let mut count = 0u32;
-        let mut map: HashMap<String, String> = HashMap::new();
-        let mut placeholder = |value: &str, replacements: &HashMap<String, String>| -> String {
-            if let Some(hex) = map.get(value) {
+        let mut placeholders: HashMap<String, String> = HashMap::new();
+        let mut placeholder = |value: &str| -> String {
+            if let Some(hex) = placeholders.get(value) {
                 return hex.clone();
             }
             loop {
                 count += 1;
                 let hex = format!("#{count:08x}");
-                if replacements.contains_key(&format!("#{hex}")) {
+                if reserved_colors.contains(&hex) {
                     continue;
                 }
-                map.insert(value.to_string(), hex.clone());
+                placeholders.insert(value.to_string(), hex.clone());
                 return hex;
             }
         };
@@ -243,7 +255,7 @@ impl Theme {
                     .filter(|c| !c.is_empty() && !c.starts_with('#'))
                 {
                     let value = value.clone();
-                    let hex = placeholder(&value, &color_replacements);
+                    let hex = placeholder(&value);
                     color_replacements.insert(hex.clone(), value);
                     *color = Some(hex);
                 }
@@ -258,14 +270,14 @@ impl Theme {
             {
                 let value = colors[&key].clone();
                 if !value.starts_with('#') {
-                    let hex = placeholder(&value, &color_replacements);
+                    let hex = placeholder(&value);
                     color_replacements.insert(hex.clone(), value);
                     colors.insert(key, hex);
                 }
             }
         }
 
-        let textmate = TextMateTheme::new(&settings);
+        let textmate = TextMateTheme::new(&settings, placeholders);
         Self {
             name,
             display_name,
@@ -277,6 +289,23 @@ impl Theme {
             color_replacements,
             textmate,
         }
+    }
+
+    pub(crate) fn token_color<'a>(
+        &'a self,
+        id: u32,
+        extra: &'a HashMap<String, String>,
+    ) -> Option<&'a str> {
+        let color = self.textmate.color_map.get(id as usize)?;
+        if self.textmate.placeholder_ids.contains(&id) {
+            // Only the theme owns the generated keys for non-hex colors.
+            return Some(
+                self.color_replacements
+                    .get(&color.to_ascii_lowercase())
+                    .map_or(color.as_str(), String::as_str),
+            );
+        }
+        Some(self.replace_color(color, extra))
     }
 
     /// Applies `color_replacements` to a color.
@@ -579,6 +608,7 @@ impl ScopeStack {
 #[derive(Debug)]
 pub(crate) struct TextMateTheme {
     color_map: Vec<String>,
+    placeholder_ids: HashSet<u32>,
     defaults: StyleAttributes,
     root: TrieElement,
 }
@@ -593,7 +623,7 @@ struct ParsedRule {
 }
 
 impl TextMateTheme {
-    fn new(settings: &[ThemeSetting]) -> Self {
+    fn new(settings: &[ThemeSetting], placeholders: HashMap<String, String>) -> Self {
         let mut rules = parse_theme(settings);
         rules.sort_by(|a, b| {
             a.scope
@@ -646,16 +676,21 @@ impl TextMateTheme {
                 bg,
             );
         }
+        let placeholder_ids = placeholders
+            .into_values()
+            .filter_map(|color| {
+                color_map
+                    .color_to_id
+                    .get(&color.to_ascii_uppercase())
+                    .copied()
+            })
+            .collect();
         Self {
             color_map: color_map.id_to_color,
+            placeholder_ids,
             defaults,
             root,
         }
-    }
-
-    /// Colors by id. Id 0 is unused.
-    pub fn color_map(&self) -> &[String] {
-        &self.color_map
     }
 
     pub fn defaults(&self) -> StyleAttributes {
@@ -896,6 +931,31 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_colors_reserve_theme_replacement_keys_case_insensitively() {
+        let color_replacements: Map<String, Value> = (2..=10)
+            .map(|number| (format!("#{number:08X}"), Value::from("replacement")))
+            .collect();
+        let raw = serde_json::json!({
+            "name": "t",
+            "fg": "var(--fg)",
+            "bg": "#ffffff",
+            "colorReplacements": color_replacements,
+            "tokenColors": [{"scope": "keyword", "settings": {"foreground": "#00000001"}}]
+        });
+        let theme = Theme::from_object(raw.as_object().unwrap()).unwrap();
+        assert_eq!(
+            theme.settings[0]
+                .settings
+                .as_ref()
+                .unwrap()
+                .foreground
+                .as_deref(),
+            Some("#0000000b")
+        );
+        assert_eq!(theme.color_replacements["#0000000A"], "replacement");
+    }
+
+    #[test]
     fn matches_most_specific_rule() {
         let theme = Theme::from_json(
             r##"{"name":"t","type":"dark","colors":{"editor.foreground":"#111111","editor.background":"#000000"},
@@ -912,7 +972,7 @@ mod tests {
         let tm = &theme.textmate;
         let color = |p: &[&str]| {
             tm.match_path(&path(p))
-                .map(|s| tm.color_map()[s.foreground_id as usize].clone())
+                .map(|s| tm.color_map[s.foreground_id as usize].clone())
         };
         assert_eq!(
             color(&["source.rust", "string.quoted.double"]).as_deref(),
