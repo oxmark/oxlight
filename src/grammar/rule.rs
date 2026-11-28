@@ -5,6 +5,9 @@ use crate::regex::CaptureIndex;
 /// Identifier of a compiled rule inside a grammar.
 pub(crate) type RuleId = i32;
 
+/// Compiled capture rules ordered by capture group number.
+pub(crate) type CaptureRules = Vec<(usize, RuleId)>;
+
 /// Rule id used by scanners for the `end` pattern of the current rule.
 pub(crate) const END_RULE_ID: RuleId = -1;
 /// Rule id used by scanners for the `while` pattern of the current rule.
@@ -28,7 +31,7 @@ pub(crate) enum RuleKind {
     },
     Match {
         regex: RegExpSource,
-        captures: Vec<Option<RuleId>>,
+        captures: CaptureRules,
     },
     IncludeOnly {
         patterns: Vec<RuleId>,
@@ -36,18 +39,18 @@ pub(crate) enum RuleKind {
     },
     BeginEnd {
         begin: RegExpSource,
-        begin_captures: Vec<Option<RuleId>>,
+        begin_captures: CaptureRules,
         end: RegExpSource,
-        end_captures: Vec<Option<RuleId>>,
+        end_captures: CaptureRules,
         apply_end_pattern_last: bool,
         patterns: Vec<RuleId>,
         has_missing_patterns: bool,
     },
     BeginWhile {
         begin: RegExpSource,
-        begin_captures: Vec<Option<RuleId>>,
+        begin_captures: CaptureRules,
         while_: RegExpSource,
-        while_captures: Vec<Option<RuleId>>,
+        while_captures: CaptureRules,
         patterns: Vec<RuleId>,
         has_missing_patterns: bool,
     },

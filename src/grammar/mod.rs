@@ -1024,23 +1024,24 @@ impl Ctx<'_> {
         is_first_line: bool,
         stack: &Arc<StateStack>,
         tokens: &mut LineTokens,
-        captures: &[Option<RuleId>],
+        captures: &[(usize, RuleId)],
         capture_indices: &[CaptureIndex],
     ) {
         if captures.is_empty() {
             return;
         }
-        let len = captures.len().min(capture_indices.len());
+        let Some(first) = capture_indices.first() else {
+            return;
+        };
         let mut local_stack: Vec<(Arc<AttributedScopeStack>, usize)> = Vec::new();
-        let max_end = capture_indices[0].end;
-        for i in 0..len {
+        let max_end = first.end;
+        for &(group, capture_rule_id) in captures {
             if self.should_stop() {
                 break;
             }
-            let Some(capture_rule_id) = captures[i] else {
-                continue;
+            let Some(&capture) = capture_indices.get(group) else {
+                break;
             };
-            let capture = capture_indices[i];
             if capture.length == 0 {
                 continue;
             }
@@ -1145,6 +1146,39 @@ mod tests {
             assert_ne!(result.tokens[3][0].color.as_deref(), Some("#FF0000"));
             assert!(grammar.scanners.lock().unwrap().dynamic.len() <= MAX_DYNAMIC_SCANNERS);
         }
+    }
+
+    #[test]
+    fn sparse_captures_store_only_declared_groups() {
+        use crate::{HighlightOptions, Highlighter};
+
+        let mut highlighter = Highlighter::new();
+        highlighter
+            .load_language_json(
+                r#"{"name":"example","scopeName":"source.example","patterns":[
+                    {"match":"(a)(b)","captures":{"2":{"name":"keyword"},"32":{"name":"unused"}}}
+                ]}"#,
+            )
+            .unwrap();
+        highlighter
+            .load_theme_json(
+                r##"{"name":"test","tokenColors":[
+                    {"scope":"keyword","settings":{"foreground":"#FF0000"}}
+                ]}"##,
+            )
+            .unwrap();
+
+        let grammar = highlighter.grammar("example").unwrap();
+        let (patterns, _) = grammar.rule(grammar.root_id).patterns().unwrap();
+        let RuleKind::Match { captures, .. } = &grammar.rule(patterns[0]).kind else {
+            panic!("expected a match rule");
+        };
+        assert_eq!(captures.len(), 2);
+
+        let options = HighlightOptions::new("example", "test");
+        let result = highlighter.code_to_tokens("ab", &options).unwrap();
+        assert_eq!(result.tokens[0][1].content, "b");
+        assert_eq!(result.tokens[0][1].color.as_deref(), Some("#FF0000"));
     }
 
     #[test]
