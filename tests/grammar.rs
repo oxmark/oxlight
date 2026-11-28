@@ -68,3 +68,50 @@ fn tied_injections_follow_declaration_order_in_json_objects_and_arrays() {
         );
     }
 }
+
+#[test]
+fn shared_scopes_keep_separate_top_level_grammars() {
+    let first = r#"{
+        "name":"first", "aliases":["first-alias"], "scopeName":"source.shared",
+        "patterns":[{"match":"tag","name":"keyword.first"}]
+    }"#;
+    let second = r#"{
+        "name":"second", "scopeName":"source.shared",
+        "patterns":[{"match":"tag","name":"keyword.second"}]
+    }"#;
+    let consumer = r#"{
+        "name":"consumer", "scopeName":"source.consumer",
+        "patterns":[{"include":"source.shared"}]
+    }"#;
+    let mut highlighter = highlighter();
+    highlighter
+        .load_language_json(&format!("[{first}, {second}, {consumer}]"))
+        .unwrap();
+
+    assert_eq!(
+        scopes(&highlighter, "first-alias", "tag"),
+        ["source.shared", "keyword.first"]
+    );
+    assert_eq!(
+        scopes(&highlighter, "second", "tag"),
+        ["source.shared", "keyword.second"]
+    );
+    assert_eq!(
+        scopes(&highlighter, "consumer", "tag"),
+        ["source.consumer", "keyword.second"]
+    );
+
+    highlighter.load_language_json(first).unwrap();
+    assert_eq!(
+        scopes(&highlighter, "consumer", "tag"),
+        ["source.consumer", "keyword.first"]
+    );
+    assert_eq!(
+        scopes(&highlighter, "second", "tag"),
+        ["source.shared", "keyword.second"]
+    );
+    assert_eq!(
+        scopes(&highlighter, "first", "tag"),
+        ["source.shared", "keyword.first"]
+    );
+}

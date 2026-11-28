@@ -48,7 +48,10 @@ impl Highlighter {
         Self::default()
     }
 
-    /// Loads a language.
+    /// Loads a language by registration name.
+    ///
+    /// Grammars that include a scope use the most recently loaded registration
+    /// for that scope.
     pub fn load_language(&mut self, language: Language) {
         let language = Arc::new(language);
         for alias in &language.aliases {
@@ -141,16 +144,17 @@ impl Highlighter {
 
     /// The compiled grammar of a language.
     pub(crate) fn grammar(&self, lang: &str) -> Result<Arc<Grammar>> {
+        let name = self.resolve_alias(lang);
         let language = self
             .languages
-            .get(&self.resolve_alias(lang))
+            .get(&name)
             .ok_or_else(|| Error::UnknownLanguage(lang.to_string()))?;
         let mut grammars = self.grammars.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(g) = grammars.get(&language.scope_name) {
+        if let Some(g) = grammars.get(&name) {
             return Ok(g.clone());
         }
         let g = Arc::new(grammar::build(language.grammar.clone(), self));
-        grammars.insert(language.scope_name.clone(), g.clone());
+        grammars.insert(name, g.clone());
         Ok(g)
     }
 
