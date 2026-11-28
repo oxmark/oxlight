@@ -385,12 +385,20 @@ struct CompiledScanner {
     rule_ids: Vec<RuleId>,
 }
 
+const MAX_DYNAMIC_SCANNERS: usize = 64;
+
+#[derive(Default)]
+struct ScannerCaches {
+    fixed: HashMap<ScannerKey, ScannerSet>,
+    dynamic: HashMap<ScannerKey, ScannerSet>,
+}
+
 /// A grammar compiled for one root scope, with all the grammars it includes.
 pub(crate) struct Grammar {
     rules: Vec<Rule>,
     root_id: RuleId,
     injections: Vec<Injection>,
-    scanners: Mutex<HashMap<ScannerKey, ScannerSet>>,
+    scanners: Mutex<ScannerCaches>,
 }
 
 /// Result of tokenizing one line.
@@ -406,7 +414,7 @@ impl Grammar {
             rules: compiled.rules,
             root_id: compiled.root_id,
             injections: compiled.injections,
-            scanners: Mutex::new(HashMap::new()),
+            scanners: Mutex::default(),
         }
     }
 
@@ -495,7 +503,16 @@ impl Grammar {
             kind,
             end,
         };
-        let mut scanners = self.scanners.lock().unwrap_or_else(|e| e.into_inner());
+        let mut caches = self.scanners.lock().unwrap_or_else(|e| e.into_inner());
+        let scanners = if key.end.is_some() {
+            let dynamic = &mut caches.dynamic;
+            if dynamic.len() == MAX_DYNAMIC_SCANNERS && !dynamic.contains_key(&key) {
+                dynamic.clear();
+            }
+            dynamic
+        } else {
+            &mut caches.fixed
+        };
         let set = scanners.entry(key).or_insert_with_key(|key| {
             let list = self.build_list(id, kind, key.end.as_deref());
             ScannerSet {
@@ -604,9 +621,13 @@ struct Ctx<'a> {
     line_id: u64,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
-    /// Search caches, by scanner and length of the searched text (the
-    /// searched texts of one line are all prefixes of that line).
-    caches: RefCell<HashMap<(usize, usize), ScanCache>>,
+    caches: RefCell<HashMap<(usize, usize), LineScannerCache>>,
+}
+
+struct LineScannerCache {
+    // Keep the scanner alive so eviction cannot recycle its cache key.
+    _scanner: Arc<CompiledScanner>,
+    searches: ScanCache,
 }
 
 impl Ctx<'_> {
@@ -628,11 +649,16 @@ impl Ctx<'_> {
         }
         let key = (Arc::as_ptr(scanner) as usize, text.len());
         let mut caches = self.caches.borrow_mut();
-        let cache = caches.entry(key).or_default();
-        match scanner
-            .scanner
-            .find_next_match_cached(text, start, cache, self.deadline)
-        {
+        let cache = caches.entry(key).or_insert_with(|| LineScannerCache {
+            _scanner: scanner.clone(),
+            searches: ScanCache::default(),
+        });
+        match scanner.scanner.find_next_match_cached(
+            text,
+            start,
+            &mut cache.searches,
+            self.deadline,
+        ) {
             Ok(result) => result,
             Err(_) => {
                 self.interrupted.set(true);
@@ -1088,6 +1114,38 @@ pub(crate) fn build(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Gramma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_end_scanners_stay_bounded_across_documents() {
+        use crate::{HighlightOptions, Highlighter};
+
+        let mut highlighter = Highlighter::new();
+        highlighter
+            .load_language_json(
+                r#"{"name":"example","scopeName":"source.example","patterns":[
+                    {"begin":"<<(\\w+)$","end":"^\\1$","name":"string"}
+                ]}"#,
+            )
+            .unwrap();
+        highlighter
+            .load_theme_json(
+                r##"{"name":"test","tokenColors":[
+                    {"scope":"string","settings":{"foreground":"#FF0000"}}
+                ]}"##,
+            )
+            .unwrap();
+        let options = HighlightOptions::new("example", "test");
+        let grammar = highlighter.grammar("example").unwrap();
+
+        for i in 0..MAX_DYNAMIC_SCANNERS + 2 {
+            let document = format!("cat <<LABEL_{i}\nhello\nLABEL_{i}\necho done");
+            let result = highlighter.code_to_tokens(&document, &options).unwrap();
+            assert_eq!(result.tokens[1][0].color.as_deref(), Some("#FF0000"));
+            assert_eq!(result.tokens[3][0].content, "echo done");
+            assert_ne!(result.tokens[3][0].color.as_deref(), Some("#FF0000"));
+            assert!(grammar.scanners.lock().unwrap().dynamic.len() <= MAX_DYNAMIC_SCANNERS);
+        }
+    }
 
     #[test]
     fn token_types() {

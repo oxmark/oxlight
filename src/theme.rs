@@ -4,7 +4,7 @@
 //! normalization follows `normalizeTheme` from Shiki.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -416,6 +416,7 @@ struct TrieElement {
     main_rule: TrieRule,
     rules_with_parent_scopes: Vec<TrieRule>,
     children: HashMap<String, TrieElement>,
+    candidates: OnceLock<Vec<TrieRule>>,
 }
 
 impl TrieElement {
@@ -424,20 +425,23 @@ impl TrieElement {
             main_rule,
             rules_with_parent_scopes,
             children: HashMap::new(),
+            candidates: OnceLock::new(),
         }
     }
 
-    fn match_scope(&self, scope: &str) -> Vec<TrieRule> {
+    fn match_scope(&self, scope: &str) -> &[TrieRule] {
         if !scope.is_empty() {
             let (head, tail) = scope.split_once('.').unwrap_or((scope, ""));
             if let Some(child) = self.children.get(head) {
                 return child.match_scope(tail);
             }
         }
-        let mut rules = self.rules_with_parent_scopes.clone();
-        rules.push(self.main_rule.clone());
-        rules.sort_by(cmp_by_specificity);
-        rules
+        self.candidates.get_or_init(|| {
+            let mut rules = self.rules_with_parent_scopes.clone();
+            rules.push(self.main_rule.clone());
+            rules.sort_by(cmp_by_specificity);
+            rules
+        })
     }
 
     fn insert(
@@ -577,7 +581,6 @@ pub(crate) struct TextMateTheme {
     color_map: Vec<String>,
     defaults: StyleAttributes,
     root: TrieElement,
-    cache: Mutex<HashMap<String, Arc<[TrieRule]>>>,
 }
 
 struct ParsedRule {
@@ -647,7 +650,6 @@ impl TextMateTheme {
             color_map: color_map.id_to_color,
             defaults,
             root,
-            cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -662,17 +664,7 @@ impl TextMateTheme {
 
     /// Resolves the style of the innermost scope of `path`.
     pub fn match_path(&self, path: &ScopeStack) -> Option<StyleAttributes> {
-        let rules = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            match cache.get(&path.scope_name) {
-                Some(rules) => rules.clone(),
-                None => {
-                    let rules: Arc<[TrieRule]> = self.root.match_scope(&path.scope_name).into();
-                    cache.insert(path.scope_name.clone(), rules.clone());
-                    rules
-                }
-            }
-        };
+        let rules = self.root.match_scope(&path.scope_name);
         let rule = rules
             .iter()
             .find(|r| scope_path_matches_parent_scopes(path.parent.as_deref(), &r.parent_scopes))?;
@@ -846,6 +838,18 @@ mod tests {
             p = p.push(s);
         }
         p
+    }
+
+    #[test]
+    fn distinct_scope_names_share_the_candidates_of_their_theme_rule() {
+        let theme = Theme::from_json(
+            r##"{"name":"t","tokenColors":[{"scope":"string","settings":{"foreground":"#aa0000"}}]}"##,
+        )
+        .unwrap();
+
+        let first = theme.textmate.root.match_scope("string.first");
+        let second = theme.textmate.root.match_scope("string.second");
+        assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
     }
 
     #[test]
