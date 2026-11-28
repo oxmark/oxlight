@@ -44,12 +44,15 @@ pub enum ColorsRendering {
 /// How whitespace-only tokens are merged (Shiki's `mergeWhitespaces`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeWhitespaces {
-    /// Merge whitespace tokens into the next token (default).
+    /// Merge whitespace tokens into the next token.
     Merge,
     /// Keep tokens as produced by the grammar.
     Keep,
     /// Split leading and trailing whitespace into separate tokens.
     Never,
+    /// Keep grammar tokens in [`crate::Highlighter::code_to_tokens`] and merge whitespace
+    /// in [`crate::Highlighter::code_to_html`]. This is the constructor default.
+    Auto,
 }
 
 /// Options shared by tokenization and HTML rendering.
@@ -117,7 +120,7 @@ impl HighlightOptions {
             color_replacements: HashMap::new(),
             tokenize_max_line_length: 0,
             tokenize_time_limit: Some(Duration::from_millis(500)),
-            merge_whitespaces: MergeWhitespaces::Merge,
+            merge_whitespaces: MergeWhitespaces::Auto,
             merge_same_style_tokens: false,
             tabindex: Some("0".into()),
             root_style: true,

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use crate::error::{Error, Result};
 use crate::grammar::{self, raw::RawGrammar, Grammar, GrammarLookup};
 use crate::language::Language;
-use crate::options::HighlightOptions;
+use crate::options::{HighlightOptions, MergeWhitespaces};
 use crate::theme::Theme;
 use crate::tokens::{self, TokensResult};
 
@@ -160,12 +160,16 @@ impl Highlighter {
 
     /// Tokenizes `code` and resolves token colors with the selected theme(s).
     pub fn code_to_tokens(&self, code: &str, options: &HighlightOptions) -> Result<TokensResult> {
-        tokens::code_to_tokens(self, code, options)
+        tokens::code_to_tokens(self, code, options, options.merge_whitespaces)
     }
 
     /// Highlights `code` to HTML, like Shiki's `codeToHtml`.
     pub fn code_to_html(&self, code: &str, options: &HighlightOptions) -> Result<String> {
-        let result = self.code_to_tokens(code, options)?;
+        let merge_whitespaces = match options.merge_whitespaces {
+            MergeWhitespaces::Auto => MergeWhitespaces::Merge,
+            mode => mode,
+        };
+        let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
         Ok(crate::html::tokens_to_html(&result, options))
     }
 }

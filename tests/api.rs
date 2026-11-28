@@ -91,13 +91,36 @@ fn tokens_have_byte_offsets_and_styles() {
 #[test]
 fn whitespace_merging_modes() {
     let h = rust_highlighter();
+    let code = "let x = 1";
     let mut options = HighlightOptions::new("rust", "github-dark");
-    let merged = h.code_to_tokens("let  x", &options).unwrap();
+    let token_contents = |options: &HighlightOptions| {
+        let result = h.code_to_tokens(code, options).unwrap();
+        result.tokens[0]
+            .iter()
+            .map(|token| token.content.clone())
+            .collect::<Vec<_>>()
+    };
+    let default_html = h.code_to_html(code, &options).unwrap();
+    let grammar_tokens = ["let", " x ", "=", " ", "1"];
+    assert_eq!(token_contents(&options), grammar_tokens);
+    assert!(default_html.contains(r##"<span style="color:#79B8FF"> 1</span>"##));
+
+    options.merge_whitespaces = MergeWhitespaces::Keep;
+    assert_eq!(token_contents(&options), grammar_tokens);
+    let kept_html = h.code_to_html(code, &options).unwrap();
+    assert!(kept_html.contains(r##"<span style="color:#79B8FF">1</span>"##));
+
+    options.merge_whitespaces = MergeWhitespaces::Merge;
+    assert_eq!(token_contents(&options), ["let", " x ", "=", " 1"]);
+    assert_eq!(h.code_to_html(code, &options).unwrap(), default_html);
+
     options.merge_whitespaces = MergeWhitespaces::Never;
-    let split = h.code_to_tokens("let  x", &options).unwrap();
-    assert!(merged.tokens[0].iter().any(|t| t.content == "  x"));
-    assert!(split.tokens[0].iter().any(|t| t.content == "  "));
-    assert!(split.tokens[0].iter().any(|t| t.content == "x"));
+    assert_eq!(
+        token_contents(&options),
+        ["let", " ", "x", " ", "=", " ", "1"]
+    );
+    let split_html = h.code_to_html(code, &options).unwrap();
+    assert!(split_html.contains(r##"<span style="color:#E1E4E8">x</span>"##));
 }
 
 #[test]

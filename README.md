@@ -66,6 +66,11 @@ JavaScript and SQL) needs those languages to be loaded too.
 | `tabindex`, `rootStyle` | `tabindex`, `root_style` |
 | `includeExplanation: 'scopeName'` | `include_scopes` |
 
+By default, `code_to_tokens` keeps the grammar's whitespace tokens and
+`code_to_html` merges whitespace-only tokens into the next token. Set
+`merge_whitespaces` to `MergeWhitespaces::Merge`, `Keep`, or `Never` to
+choose the same behavior for both methods.
+
 ## Differences with Shiki
 
 - Token offsets are **UTF-8 byte offsets**, not UTF-16 offsets.

@@ -215,6 +215,7 @@ pub(crate) fn code_to_tokens(
     highlighter: &Highlighter,
     code: &str,
     options: &HighlightOptions,
+    merge_whitespaces: MergeWhitespaces,
 ) -> Result<TokensResult> {
     let mut result = match &options.theme {
         ThemeSelection::Single(name) => {
@@ -248,10 +249,10 @@ pub(crate) fn code_to_tokens(
             *colors_rendering,
         )?,
     };
-    result.tokens = match options.merge_whitespaces {
+    result.tokens = match merge_whitespaces {
         MergeWhitespaces::Merge => merge_whitespace_tokens(result.tokens),
         MergeWhitespaces::Never => split_whitespace_tokens(result.tokens),
-        MergeWhitespaces::Keep => result.tokens,
+        MergeWhitespaces::Auto | MergeWhitespaces::Keep => result.tokens,
     };
     if options.merge_same_style_tokens {
         result.tokens = merge_adjacent_styled_tokens(result.tokens);
