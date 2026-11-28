@@ -63,7 +63,9 @@ pub struct HighlightOptions {
     pub color_replacements: HashMap<String, String>,
     /// Lines at least this long (in UTF-16 code units, like Shiki) are not tokenized. 0 disables the limit.
     pub tokenize_max_line_length: usize,
-    /// Time limit for tokenizing one line. `None` disables the limit. Shiki's default is 500 ms.
+    /// Best-effort time limit for tokenizing one line. The tokenizer checks it
+    /// between regex searches and cannot interrupt a search already in progress.
+    /// `None` disables the limit. The default is 500 ms.
     pub tokenize_time_limit: Option<Duration>,
     /// Whitespace merging, see [`MergeWhitespaces`].
     pub merge_whitespaces: MergeWhitespaces,

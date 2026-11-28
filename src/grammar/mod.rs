@@ -16,7 +16,7 @@ use raw::RawGrammar;
 pub(crate) use rule::is_js_whitespace;
 use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::regex::{CaptureIndex, ScanCache, Scanner};
 use crate::theme::{ScopeStack, StyleAttributes, TextMateTheme, FONT_STYLE_NOT_SET};
@@ -397,9 +397,6 @@ pub(crate) struct Grammar {
 pub(crate) struct LineResult {
     pub tokens: Vec<RawToken>,
     pub state: Arc<StateStack>,
-    /// Whether the time limit stopped the tokenization of the line.
-    #[allow(dead_code)]
-    pub stopped_early: bool,
 }
 
 impl Grammar {
@@ -589,15 +586,14 @@ impl Grammar {
             grammar: self,
             theme,
             line_id,
-            deadline: time_limit.map(|d| Instant::now() + d),
+            deadline: time_limit.and_then(|d| Instant::now().checked_add(d)),
+            interrupted: Cell::new(false),
             caches: RefCell::new(HashMap::new()),
         };
-        let (state, stopped_early) =
-            ctx.tokenize_string(&text, is_first_line, 0, state, &mut tokens, true, true);
+        let state = ctx.tokenize_string(&text, is_first_line, 0, state, &mut tokens, true);
         LineResult {
             tokens: tokens.finish(&state, text.len()),
             state,
-            stopped_early,
         }
     }
 }
@@ -607,22 +603,42 @@ struct Ctx<'a> {
     theme: &'a TextMateTheme,
     line_id: u64,
     deadline: Option<Instant>,
+    interrupted: Cell<bool>,
     /// Search caches, by scanner and length of the searched text (the
     /// searched texts of one line are all prefixes of that line).
     caches: RefCell<HashMap<(usize, usize), ScanCache>>,
 }
 
 impl Ctx<'_> {
+    fn should_stop(&self) -> bool {
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            self.interrupted.set(true);
+        }
+        self.interrupted.get()
+    }
+
     fn find(
         &self,
         scanner: &Arc<CompiledScanner>,
         text: &str,
         start: usize,
     ) -> Option<crate::regex::ScanMatch> {
+        if self.should_stop() {
+            return None;
+        }
         let key = (Arc::as_ptr(scanner) as usize, text.len());
         let mut caches = self.caches.borrow_mut();
         let cache = caches.entry(key).or_default();
-        scanner.scanner.find_next_match_cached(text, start, cache)
+        match scanner
+            .scanner
+            .find_next_match_cached(text, start, cache, self.deadline)
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.interrupted.set(true);
+                None
+            }
+        }
     }
 }
 
@@ -632,7 +648,7 @@ struct MatchResult {
 }
 
 impl Ctx<'_> {
-    /// Port of `_tokenizeString`. Returns the final stack and whether it stopped early.
+    /// Port of `_tokenizeString`. Returns the final stack.
     #[allow(clippy::too_many_arguments)]
     fn tokenize_string(
         &self,
@@ -642,11 +658,10 @@ impl Ctx<'_> {
         mut stack: Arc<StateStack>,
         tokens: &mut LineTokens,
         check_while_conditions: bool,
-        use_deadline: bool,
-    ) -> (Arc<StateStack>, bool) {
+    ) -> Arc<StateStack> {
         let line_length = line.len();
         let mut anchor_position: i64 = -1;
-        if check_while_conditions {
+        if check_while_conditions && !self.should_stop() {
             let r = self.check_while_conditions(line, is_first_line, line_pos, stack, tokens);
             stack = r.0;
             line_pos = r.1;
@@ -654,12 +669,9 @@ impl Ctx<'_> {
             is_first_line = r.3;
         }
         loop {
-            if use_deadline {
-                if let Some(deadline) = self.deadline {
-                    if Instant::now() > deadline {
-                        return (stack, true);
-                    }
-                }
+            if self.should_stop() {
+                tokens.produce(&stack, line_length);
+                return stack;
             }
             let Some(r) = self.match_rule_or_injections(
                 line,
@@ -669,7 +681,7 @@ impl Ctx<'_> {
                 anchor_position,
             ) else {
                 tokens.produce(&stack, line_length);
-                return (stack, false);
+                return stack;
             };
             let captures = r.captures;
             let has_advanced = captures.first().is_some_and(|c| c.end > line_pos);
@@ -694,7 +706,7 @@ impl Ctx<'_> {
                 let Some(parent) = stack.pop() else {
                     // Popping the root should never happen; stop safely.
                     tokens.produce(&stack, line_length);
-                    return (stack, false);
+                    return stack;
                 };
                 stack = parent;
                 anchor_position = popped.anchor_pos(self.line_id);
@@ -702,7 +714,7 @@ impl Ctx<'_> {
                     // Grammar pushed & popped a rule without advancing.
                     stack = popped;
                     tokens.produce(&stack, line_length);
-                    return (stack, false);
+                    return stack;
                 }
             } else {
                 let rule = self.grammar.rule(r.rule_id);
@@ -750,7 +762,7 @@ impl Ctx<'_> {
                             // Grammar pushed the same rule without advancing.
                             stack = stack.pop().unwrap_or(stack);
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                     RuleKind::BeginWhile {
@@ -779,7 +791,7 @@ impl Ctx<'_> {
                         if !has_advanced && before_push.has_same_rule_as(&stack, self.line_id) {
                             stack = stack.pop().unwrap_or(stack);
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                     _ => {
@@ -802,7 +814,7 @@ impl Ctx<'_> {
                             // Grammar is not advancing, nor is it pushing/popping.
                             stack = stack.safe_pop();
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                 }
@@ -836,6 +848,9 @@ impl Ctx<'_> {
             node = n.pop();
         }
         while let Some(frame) = while_rules.pop() {
+            if self.should_stop() {
+                break;
+            }
             let scanner = self.grammar.scanner(
                 frame.rule_id,
                 ListKind::While,
@@ -844,6 +859,9 @@ impl Ctx<'_> {
                 line_pos as i64 == anchor_position,
             );
             let found = self.find(&scanner, line, line_pos);
+            if self.interrupted.get() {
+                break;
+            }
             match found {
                 Some(m) => {
                     if scanner.rule_ids[m.index] != WHILE_RULE_ID {
@@ -901,12 +919,17 @@ impl Ctx<'_> {
             rule_id: scanner.rule_ids[m.index],
             captures: m.captures,
         });
+        if self.interrupted.get() {
+            return None;
+        }
         if self.grammar.injections.is_empty() {
             return match_result;
         }
-        let Some((injection, priority_match)) =
-            self.match_injections(line, is_first_line, line_pos, stack, allow_g)
-        else {
+        let injection = self.match_injections(line, is_first_line, line_pos, stack, allow_g);
+        if self.interrupted.get() {
+            return None;
+        }
+        let Some((injection, priority_match)) = injection else {
             return match_result;
         };
         let Some(match_result) = match_result else {
@@ -931,6 +954,9 @@ impl Ctx<'_> {
         let mut best: Option<(MatchResult, i32)> = None;
         let scopes = stack.content_name_scopes_list.scope_names();
         for injection in &self.grammar.injections {
+            if self.should_stop() {
+                return None;
+            }
             if !injection.matcher.matches(&scopes) {
                 continue;
             }
@@ -982,6 +1008,9 @@ impl Ctx<'_> {
         let mut local_stack: Vec<(Arc<AttributedScopeStack>, usize)> = Vec::new();
         let max_end = capture_indices[0].end;
         for i in 0..len {
+            if self.should_stop() {
+                break;
+            }
             let Some(capture_rule_id) = captures[i] else {
                 continue;
             };
@@ -1032,7 +1061,6 @@ impl Ctx<'_> {
                     capture.start,
                     stack_clone,
                     tokens,
-                    false,
                     false,
                 );
                 continue;

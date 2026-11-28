@@ -4,7 +4,9 @@
 //! searched from a start position, and the leftmost match wins. When several
 //! patterns match at the same position, the first one in the list wins.
 
-use onig::{Regex, RegexOptions, Region, SearchOptions, Syntax};
+use std::time::Instant;
+
+use onig::{MatchParam, Regex, RegexOptions, Region, SearchOptions, Syntax};
 
 /// Start and end byte offsets of one capture group.
 ///
@@ -23,6 +25,10 @@ pub(crate) struct ScanMatch {
     pub index: usize,
     pub captures: Vec<CaptureIndex>,
 }
+
+/// The search reached its deadline or Oniguruma reported an error.
+#[derive(Debug)]
+pub(crate) struct ScanInterrupted;
 
 /// A compiled list of patterns.
 pub(crate) struct Scanner {
@@ -71,7 +77,8 @@ impl Scanner {
     /// Finds the leftmost match of any pattern in `text`, starting at byte `start`.
     #[cfg(test)]
     pub fn find_next_match(&self, text: &str, start: usize) -> Option<ScanMatch> {
-        self.find_next_match_cached(text, start, &mut ScanCache::default())
+        self.find_next_match_cached(text, start, &mut ScanCache::default(), None)
+            .unwrap()
     }
 
     /// Like `find_next_match`, reusing the results of previous searches on the same `text`.
@@ -80,12 +87,16 @@ impl Scanner {
         text: &str,
         start: usize,
         cache: &mut ScanCache,
-    ) -> Option<ScanMatch> {
+        deadline: Option<Instant>,
+    ) -> Result<Option<ScanMatch>, ScanInterrupted> {
         if cache.entries.len() != self.regexes.len() {
             cache.entries = (0..self.regexes.len()).map(|_| None).collect();
         }
         let mut best: Option<(usize, usize)> = None;
         for (index, regex) in self.regexes.iter().enumerate() {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Err(ScanInterrupted);
+            }
             let Some(regex) = regex else { continue };
             let cacheable = !self.has_g_anchor[index];
             let reuse = cacheable
@@ -96,13 +107,16 @@ impl Scanner {
                 };
             if !reuse {
                 let mut region = Region::new();
-                let found = regex.search_with_options(
-                    text,
-                    start,
-                    text.len(),
-                    SearchOptions::SEARCH_OPTION_NONE,
-                    Some(&mut region),
-                );
+                let found = regex
+                    .search_with_param(
+                        text,
+                        start,
+                        text.len(),
+                        SearchOptions::SEARCH_OPTION_NONE,
+                        Some(&mut region),
+                        MatchParam::default(),
+                    )
+                    .map_err(|_| ScanInterrupted)?;
                 cache.entries[index] = Some((start, found.map(|pos| (pos, region))));
             }
             if let Some((_, Some((pos, _)))) = &cache.entries[index] {
@@ -115,9 +129,14 @@ impl Scanner {
                 }
             }
         }
-        let (_, index) = best?;
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(ScanInterrupted);
+        }
+        let Some((_, index)) = best else {
+            return Ok(None);
+        };
         let Some((_, Some((_, region)))) = &cache.entries[index] else {
-            return None;
+            return Ok(None);
         };
         let captures = (0..region.len())
             .map(|i| match region.pos(i) {
@@ -129,7 +148,7 @@ impl Scanner {
                 None => CaptureIndex::default(),
             })
             .collect();
-        Some(ScanMatch { index, captures })
+        Ok(Some(ScanMatch { index, captures }))
     }
 }
 
@@ -174,6 +193,14 @@ mod tests {
         let scanner = Scanner::new(&["\\Gb"]);
         assert!(scanner.find_next_match("ab", 1).is_some());
         assert!(scanner.find_next_match("ab", 0).is_none());
+    }
+
+    #[test]
+    fn expired_line_deadline_interrupts_a_scanner() {
+        let scanner = Scanner::new(&["x"]);
+        let result =
+            scanner.find_next_match_cached("x", 0, &mut ScanCache::default(), Some(Instant::now()));
+        assert!(result.is_err());
     }
 
     #[test]
