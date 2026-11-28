@@ -91,7 +91,7 @@ fn standard_token_type(scope: &str) -> u8 {
             ("regex", 3),
             ("meta.embedded", 0),
         ] {
-            if scope[i..].starts_with(word) {
+            if bytes[i..].starts_with(word.as_bytes()) {
                 let end = i + word.len();
                 if end == bytes.len() || !is_word(bytes[end]) {
                     return kind;
