@@ -8,7 +8,7 @@ license = "Apache-2.0"
 readme = "README.md"
 keywords = ["highlighting", "syntax", "textmate", "shiki"]
 categories = ["text-processing", "parsing"]
-exclude = ["/scripts", "/.github", "/tests/fixtures"]
+exclude = ["/scripts", "/.github", "/tests"]
 
 [dependencies]
 onig = { version = "6.5", default-features = false }
