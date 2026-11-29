@@ -41,8 +41,7 @@ let html = highlighter.code_to_html(
 
 ## Languages and themes
 
-oxlight does not bundle grammars or themes yet. Load them as JSON, in the
-format of Shiki's registrations, from:
+Supply grammars and themes as JSON in the format of Shiki's registrations. Sources include:
 
 - [`tm-grammars`](https://github.com/shikijs/textmate-grammars-themes) and
   [`tm-themes`](https://github.com/shikijs/textmate-grammars-themes), or the
@@ -51,6 +50,42 @@ format of Shiki's registrations, from:
 
 A language that embeds others (for example PHP, which embeds HTML, CSS,
 JavaScript and SQL) needs those languages to be loaded too.
+
+### Embedding Shiki grammars in a binary
+
+Enable Oxlight's `bundled-grammars` Cargo feature. From an Oxlight source checkout,
+generate a pack directly from `tm-grammars` 1.31.0 using Shiki 3.23.0's rules
+for language IDs, aliases and dependencies:
+
+```sh
+cd scripts/fixtures
+npm ci
+node bundle-grammars.mjs /path/to/app/src/shiki-grammars.bin
+```
+
+In your application's Rust code, embed the pack and load a theme as usual:
+
+```rust
+let mut highlighter =
+    oxlight::Highlighter::with_bundled_grammars(include_bytes!("shiki-grammars.bin"))?;
+highlighter.load_theme_json(&std::fs::read_to_string("github-dark.json")?)?;
+let html = highlighter.code_to_html(
+    "fn main() {}",
+    &oxlight::HighlightOptions::new("rs", "github-dark"),
+)?;
+```
+
+The constructor reads the catalog. A grammar is decompressed and parsed when
+first looked up or needed by the highlighter, then cached on that highlighter.
+The catalog includes Shiki's language IDs, aliases and required dependencies.
+To activate an optional embedded language, such as a Markdown fenced language,
+look it up with `language` and pass a clone to `load_language`. Explicit
+registrations take priority over bundled ones.
+
+The generator reads the package installed by `npm ci` by default. Pass
+`--upstream /path/to/extracted/package` to use an extracted copy of
+`tm-grammars` 1.31.0. The generator always includes the package's `NOTICE` in
+the `.NOTICE` file next to the pack. The grammars retain their upstream licenses.
 
 ## Options
 

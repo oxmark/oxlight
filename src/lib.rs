@@ -28,6 +28,8 @@
 
 #![warn(missing_docs)]
 
+#[cfg(feature = "bundled-grammars")]
+mod bundled;
 mod error;
 mod grammar;
 mod highlighter;
