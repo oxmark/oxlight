@@ -1,0 +1,108 @@
+# Oxlight performance
+
+## Benchmark setup
+
+The measured baseline was `da516bf`. Commit `bf7fbe7` has the identical Git tree and is the baseline for reproduction. Both revisions used the same benchmark harness, lockfile, and default Cargo bench profile on macOS 27.2.1 arm64, Apple M5 Max, with Rust 1.98.1. Most workloads reuse a loaded highlighter and prime one request before timing. The harness calibrates the iteration count after a 40 ms warmup. The comparison runs six fresh process pairs in alternating order and takes the median of five timed samples per process. The table reports the median process result on each side, the median paired speedup, and its observed range. Measurements include constructing and dropping the result.
+
+- `load_assets` parses and registers eight grammar bundles and two themes from memory.
+- `cold_rust_html` registers a previously parsed Rust grammar, parses a theme, and highlights one snippet on a fresh highlighter. It includes lazy grammar and regex compilation.
+- `*_large` highlighting workloads repeat small checked-in snippets. `rust_source_*` uses varied Rust from the example and integration tests. `json_html_long_line` uses a minified JSON array with multibyte strings.
+- `rust_html_four_threads` highlights four Rust documents on a shared highlighter. Timings are for the entire batch and include thread creation and joining.
+- Highlighting uses the default 500 ms per-line deadline. The scopes and adjacent-style merging cases enable those options explicitly.
+
+## Before and after
+
+| Workload | Input bytes | Before (ms) | After (ms) | Speedup | Pair range |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `load_assets` | 592,752 | 2.1917 | 1.9112 | 1.14× | 1.11–1.21× |
+| `cold_rust_html` | 679 | 1.0826 | 0.8622 | 1.26× | 1.20–1.29× |
+| `rust_tokens_short` | 679 | 0.4887 | 0.2952 | 1.69× | 1.63–1.72× |
+| `rust_html_short` | 679 | 0.5066 | 0.2925 | 1.75× | 1.71–1.92× |
+| `rust_tokens_large` | 32,592 | 23.4140 | 13.8067 | 1.68× | 1.59–1.77× |
+| `rust_scopes_large` | 32,592 | 25.7341 | 15.3663 | 1.67× | 1.59–1.78× |
+| `rust_html_large` | 32,592 | 24.4965 | 13.8173 | 1.76× | 1.48–1.80× |
+| `rust_source_html` | 8,486 | 4.7691 | 3.0601 | 1.54× | 1.42–1.69× |
+| `rust_source_merged_html` | 8,486 | 4.9939 | 3.0619 | 1.63× | 1.55–1.69× |
+| `typescript_html_large` | 18,464 | 25.4700 | 19.5719 | 1.31× | 1.22–1.32× |
+| `json_html_large` | 21,216 | 4.9695 | 3.2754 | 1.52× | 1.50–1.57× |
+| `json_html_long_line` | 7,686 | 2.3810 | 1.6469 | 1.42× | 1.36–1.49× |
+| `rust_dual_html_large` | 32,592 | 52.1349 | 28.8309 | 1.80× | 1.64–1.94× |
+| `plain_html_large` | 7,680 | 0.0294 | 0.0167 | 1.78× | 1.72–1.81× |
+| `rust_html_four_threads` | 130,368 | 34.6309 | 21.7567 | 1.59× | 1.58–1.73× |
+
+A separate release check covered the cache-eviction fix using a 48 KB line and 64 grammar injections. The median across three runs fell from 160.5 ms on the baseline to 108.7 ms after the fix, with all 12,000 keyword spans rendered in both cases. The initial performance pass had reached the 500 ms deadline after styling roughly 1,000 of those spans.
+
+## Changes retained
+
+A two-second CPU sample of the baseline suite showed frequent clock reads, native regex execution, and allocation. The scanner changes target those costs before the parser and renderer changes address Rust-side work.
+
+- The scanner reuses an Oniguruma capture region and preserves match data for the positions it can reuse. It reads the deadline before each native search and before returning a scan result. Cache-only candidates avoid clock reads.
+- Line text, raw token storage, and search buffers are reused within a document. Line numbers invalidate previous results, and capture retokenization keeps separate entries for truncated input. Search entries stay available for the whole active line. On the next line, prefix entries are cleared and the full-line cache is cleared if it exceeded 64 scanners.
+- Fixed scanner sets are indexed by rule ID and initialized with `OnceLock`. Lookups for these sets require no shared mutex or string hash. Dynamic backreferences use the bounded scanner map.
+- Tokens borrow source slices and resolved colors internally. The public token API creates owned strings at the boundary. HTML writes escaped text and style declarations directly into the output buffer. Multi-theme alignment produces the combined tokens as it walks the per-theme boundaries.
+- Document-local scope and state stacks use `Rc`, with copy-on-write for frame updates. Grammar compilation borrows pattern lists and clones a repository layer list only when a nested rule adds a layer. Static scope names are borrowed until a scope frame needs ownership.
+- Raw grammar parsing visits each rule's JSON fields in one pass, avoiding repeated map lookups for absent fields.
+
+## Rust performance inventory
+
+| Technique | Where it fits in Oxlight | Trade-off to measure |
+| --- | --- | --- |
+| Borrow slices, use moves, and defer ownership | Use `&str` for source and color data, move scope vectors into their result, and use `Cow<str>` for scope names that occasionally substitute captures. Applied. | Lifetimes stay within a request. The public API owns its output. |
+| Keep small, bounded data inline | CSS declarations use a fixed array. For regex captures, an inline buffer with heap spill could reduce allocations for small matches. | Inlining storage into every cache entry increases its stride and may hurt cache density. |
+| Reuse heap capacity | Retain line, token, and regex buffers for successive lines. Size output vectors with counts already available. Applied. | Capacity follows the largest line or scanner set used during a request. Measure peak memory on very long or diverse input. |
+| Use contiguous indexes and compact hot entries | Index fixed scanner sets by rule ID. Keep regex metadata adjacent to the regex and use a single-word miss sentinel in the cache. Applied. | Dense indexing costs two lazy slots per compiled rule. Compare against a sparse layout for grammars with many inactive rules. |
+| Remove synchronization from local work | Use `Rc` for scope and state frames confined to a request. Keep shared compiled resources thread-safe. Use `OnceLock` for immutable compiled scanners. Applied. | Benchmark shared highlighters under concurrent loads as well as serial calls. |
+| Skip work with safe reuse | Cache leftmost match positions on the same line, respecting `\G` and retokenization bounds. Keep lazy regex compilation. Applied. | Oniguruma searches still account for much of the highlighted path. Evaluate any batching or prefilter against precedence, captures, and anchor behavior. |
+| Write into the destination | Append contiguous byte slices and escape ASCII delimiters at UTF-8 boundaries. Render styles without intermediate CSS strings on the normal HTML path. Applied. | For very long plain spans, benchmark library byte-search primitives or SIMD on supported targets. |
+| Parse directly into the desired representation | A typed or streaming grammar loader could reduce the intermediate JSON tree and string copies. | Preserve selector order, duplicate-key behavior, and the public `from_object` API. Asset loading needs its own workload. |
+| Separate cold and warm work | Prepare and share highlighters for repeated requests. Measure parsing and first-use compilation independently. Applied in the benchmark. | Eager compilation exchanges first-use latency for startup time and memory. |
+| Tune the final binary | Compare ThinLTO, codegen units, and CPU tuning at the application workspace root. PGO is another option with a representative training workload. | CPU-specific builds limit portability. Compiler tuning changes compile times and can affect languages differently. |
+| Inspect code generation before using unsafe code | Prefer slice iterators and compact layouts that let the optimizer remove bounds checks. Profile and inspect assembly before considering unchecked indexing or FFI changes. | Keep changes only when they improve an end-to-end workload and there is a clear correctness argument. |
+
+References for the [benchmark optimization barrier](https://doc.rust-lang.org/std/hint/fn.black_box.html), [vector allocation and capacity](https://doc.rust-lang.org/std/vec/struct.Vec.html#guarantees), [lazy synchronization](https://doc.rust-lang.org/std/sync/struct.OnceLock.html), [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html), and [profile-guided optimization](https://doc.rust-lang.org/rustc/profile-guided-optimization.html).
+
+## Compiler tuning
+
+Before the cache-eviction fix, four process pairs compared the initial performance implementation under the default bench profile and with ThinLTO, one codegen unit, and `-C target-cpu=native`. The tuned build measured 13.52 ms for large Rust HTML, 28.19 ms for dual-theme Rust HTML, and 19.50 ms for the four-document batch. Their median paired speedups were 1.04×, 1.09×, and 1.10× respectively. Large JSON gained 1.01×. The repository uses the default profile for portable builds.
+
+```sh
+RUSTFLAGS="-C target-cpu=native" CARGO_PROFILE_BENCH_LTO=thin \
+  CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 cargo bench --locked --bench highlight
+```
+
+## Correctness checks
+
+All targets passed on Rust 1.98.1 and 1.82.0. The tests cover 90 checked-in Shiki reference outputs and include regressions for capture reuse, escaped CSS, UTF-8 offsets, and concurrent first use. A separate release-mode corpus matched Shiki 3.23.0 across 14 files and three themes on both revisions. Formatting, Clippy, doctests, documentation generation, and package verification also passed.
+
+## Reproduce
+
+Run the current suite or a named subset.
+
+```sh
+cargo bench --locked --bench highlight
+cargo bench --locked --bench highlight -- rust_html
+```
+
+To compare with the baseline, build the same harness against the original sources. Run these commands from the repository root with Python 3 available.
+
+```sh
+bench_dir=$(mktemp -d)
+mkdir "$bench_dir/before"
+git archive bf7fbe7 | tar -x -C "$bench_dir/before"
+cp Cargo.toml "$bench_dir/before/"
+cp -R benches "$bench_dir/before/"
+cp examples/highlight.rs "$bench_dir/before/examples/"
+cp tests/golden.rs tests/grammar.rs "$bench_dir/before/tests/"
+cp -R tests/fixtures "$bench_dir/before/tests/"
+
+CARGO_TARGET_DIR="$bench_dir/before-target" cargo bench \
+  --manifest-path "$bench_dir/before/Cargo.toml" --locked --bench highlight --no-run
+CARGO_TARGET_DIR="$bench_dir/after-target" cargo bench --locked --bench highlight --no-run
+
+before_executable=$(find "$bench_dir/before-target/release/deps" -maxdepth 1 -type f -name 'highlight-*' ! -name '*.d')
+after_executable=$(find "$bench_dir/after-target/release/deps" -maxdepth 1 -type f -name 'highlight-*' ! -name '*.d')
+python3 scripts/compare-performance.py "$before_executable" "$after_executable" \
+  --raw-dir "$bench_dir/timings"
+```
+
+The baseline manifest copy adds the benchmark target. Its dependencies match the baseline lockfile. The comparator verifies workload names and sizes across both binaries before reporting a comparison.

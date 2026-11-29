@@ -124,6 +124,68 @@ fn whitespace_merging_modes() {
 }
 
 #[test]
+fn merging_preserves_serialized_css_equality_and_utf8_offsets() {
+    let mut h = Highlighter::new();
+    h.load_language_json(
+        r#"{
+            "name":"custom","scopeName":"source.custom","patterns":[
+                {"match":"é","name":"colored"},{"match":"λ","name":"italic"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    h.load_theme_json(
+        r##"{
+            "name":"test","tokenColors":[
+                {"scope":"colored","settings":{"foreground":"#111111"}},
+                {"scope":"italic","settings":{"foreground":"#222222","fontStyle":"italic"}}
+            ]
+        }"##,
+    )
+    .unwrap();
+    let mut options = HighlightOptions::new("custom", "test");
+    options.merge_same_style_tokens = true;
+    options
+        .color_replacements
+        .insert("#111111".into(), "var(--é&\");font-style:italic".into());
+    options
+        .color_replacements
+        .insert("#222222".into(), "var(--é&\")".into());
+
+    let code = "éλ\r\néλ";
+    let result = h.code_to_tokens(code, &options).unwrap();
+    for (line, offset) in result.tokens.iter().zip([0, 6]) {
+        assert_eq!(line.len(), 1);
+        assert_eq!(line[0].content, "éλ");
+        assert_eq!(line[0].offset, offset);
+    }
+    let html = h.code_to_html(code, &options).unwrap();
+    assert_eq!(
+        html.matches(r#"<span style="color:var(--é&#x26;&#x22;);font-style:italic">éλ</span>"#)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn concurrent_first_use_produces_identical_html() {
+    let h = rust_highlighter();
+    let code = include_str!("fixtures/samples/hello.rust.txt");
+    let options = HighlightOptions::new("rust", "github-dark");
+    std::thread::scope(|scope| {
+        let workers = (0..4)
+            .map(|_| scope.spawn(|| h.code_to_html(code, &options).unwrap()))
+            .collect::<Vec<_>>();
+        for worker in workers {
+            assert_eq!(
+                worker.join().unwrap(),
+                include_str!("fixtures/expected/hello.rust__github-dark.html")
+            );
+        }
+    });
+}
+
+#[test]
 fn vscode_theme_with_non_hex_colors() {
     let mut h = rust_highlighter();
     h.load_theme_json(

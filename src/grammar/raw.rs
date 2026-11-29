@@ -109,22 +109,27 @@ impl Parser {
 
     fn rule(&mut self, obj: &Map<String, Value>) -> RawIdx {
         let idx = self.push(RawRule::default());
-        let mut rule = RawRule {
-            include: string(obj.get("include")),
-            name: non_empty_str(obj.get("name")),
-            content_name: non_empty_str(obj.get("contentName")),
-            match_: string(obj.get("match")),
-            begin: string(obj.get("begin")),
-            end: string(obj.get("end")),
-            while_: string(obj.get("while")),
-            captures: self.captures(obj.get("captures")),
-            begin_captures: self.captures(obj.get("beginCaptures")),
-            end_captures: self.captures(obj.get("endCaptures")),
-            while_captures: self.captures(obj.get("whileCaptures")),
-            patterns: obj.get("patterns").map(|p| self.patterns(Some(p))),
-            repository: self.repository(obj.get("repository")),
-            apply_end_pattern_last: truthy(obj.get("applyEndPatternLast")),
-        };
+        let mut rule = RawRule::default();
+        for (key, value) in obj {
+            let value = Some(value);
+            match key.as_str() {
+                "include" => rule.include = string(value),
+                "name" => rule.name = non_empty_str(value),
+                "contentName" => rule.content_name = non_empty_str(value),
+                "match" => rule.match_ = string(value),
+                "begin" => rule.begin = string(value),
+                "end" => rule.end = string(value),
+                "while" => rule.while_ = string(value),
+                "captures" => rule.captures = self.captures(value),
+                "beginCaptures" => rule.begin_captures = self.captures(value),
+                "endCaptures" => rule.end_captures = self.captures(value),
+                "whileCaptures" => rule.while_captures = self.captures(value),
+                "patterns" => rule.patterns = Some(self.patterns(value)),
+                "repository" => rule.repository = self.repository(value),
+                "applyEndPatternLast" => rule.apply_end_pattern_last = truthy(value),
+                _ => {}
+            }
+        }
         // An include-only rule with `include` and no `patterns` behaves like
         // `patterns: [{ include }]`.
         if rule.match_.as_deref().is_none_or(str::is_empty)

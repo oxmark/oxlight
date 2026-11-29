@@ -1,9 +1,9 @@
 //! Themed tokens, ported from Shiki's `codeToTokens` and its helpers.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::error::{Error, Result};
-use crate::grammar::StateStack;
+use crate::grammar::{LineScratch, StateStack};
 use crate::highlighter::{is_plain_lang, Highlighter};
 use crate::options::{
     ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection,
@@ -38,50 +38,84 @@ impl ThemedToken {
         if let Some(style) = &self.html_style {
             return style.clone();
         }
-        let mut styles = Vec::new();
-        if let Some(color) = self.color.as_ref().filter(|c| !c.is_empty()) {
-            styles.push(("color".to_string(), color.clone()));
-        }
-        if let Some(bg) = self.bg_color.as_ref().filter(|c| !c.is_empty()) {
-            styles.push(("background-color".to_string(), bg.clone()));
-        }
-        if self.font_style != 0 {
-            if self.font_style & font_style::ITALIC != 0 {
-                styles.push(("font-style".to_string(), "italic".to_string()));
-            }
-            if self.font_style & font_style::BOLD != 0 {
-                styles.push(("font-weight".to_string(), "bold".to_string()));
-            }
-            let mut decorations = Vec::new();
-            if self.font_style & font_style::UNDERLINE != 0 {
-                decorations.push("underline");
-            }
-            if self.font_style & font_style::STRIKETHROUGH != 0 {
-                decorations.push("line-through");
-            }
-            if !decorations.is_empty() {
-                styles.push(("text-decoration".to_string(), decorations.join(" ")));
-            }
-        }
-        styles
+        standard_style(
+            self.color.as_deref(),
+            self.bg_color.as_deref(),
+            self.font_style,
+        )
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
     }
 
     /// The `style` attribute value (`color:#fff;font-style:italic`).
     pub fn style_string(&self) -> String {
-        stringify_style(&self.style())
-    }
-
-    fn is_decorated(&self) -> bool {
-        self.font_style & (font_style::UNDERLINE | font_style::STRIKETHROUGH) != 0
+        let mut out = String::new();
+        let style = standard_style(
+            self.color.as_deref(),
+            self.bg_color.as_deref(),
+            self.font_style,
+        );
+        write_style(
+            &mut out,
+            self.html_style.as_deref(),
+            style,
+            String::push_str,
+        );
+        out
     }
 }
 
-pub(crate) fn stringify_style(style: &[(String, String)]) -> String {
-    style
-        .iter()
-        .map(|(k, v)| format!("{k}:{v}"))
-        .collect::<Vec<_>>()
-        .join(";")
+fn standard_style<'a>(
+    color: Option<&'a str>,
+    bg: Option<&'a str>,
+    flags: u8,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let decoration = match (
+        flags & font_style::UNDERLINE != 0,
+        flags & font_style::STRIKETHROUGH != 0,
+    ) {
+        (true, true) => Some(("text-decoration", "underline line-through")),
+        (true, false) => Some(("text-decoration", "underline")),
+        (false, true) => Some(("text-decoration", "line-through")),
+        (false, false) => None,
+    };
+    [
+        color.filter(|c| !c.is_empty()).map(|c| ("color", c)),
+        bg.filter(|c| !c.is_empty())
+            .map(|c| ("background-color", c)),
+        (flags & font_style::ITALIC != 0).then_some(("font-style", "italic")),
+        (flags & font_style::BOLD != 0).then_some(("font-weight", "bold")),
+        decoration,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn write_style<'a>(
+    out: &mut String,
+    custom: Option<&'a [(String, String)]>,
+    standard: impl Iterator<Item = (&'static str, &'a str)>,
+    write: impl Fn(&mut String, &str),
+) {
+    let mut first = true;
+    let mut declaration = |key: &str, value: &str| {
+        if !first {
+            out.push(';');
+        }
+        first = false;
+        write(out, key);
+        out.push(':');
+        write(out, value);
+    };
+    if let Some(custom) = custom {
+        for (key, value) in custom {
+            declaration(key, value);
+        }
+    } else {
+        for (key, value) in standard {
+            declaration(key, value);
+        }
+    }
 }
 
 /// The result of [`Highlighter::code_to_tokens`].
@@ -99,49 +133,114 @@ pub struct TokensResult {
     pub root_style: Option<String>,
 }
 
-/// Port of Shiki's `splitLines` (without line endings): `(line, offset)`.
-pub(crate) fn split_lines(code: &str) -> Vec<(&str, usize)> {
-    if code.is_empty() {
-        return vec![("", 0)];
+/// Borrows token text and colors until the caller actually needs owned tokens.
+#[derive(Default)]
+pub(crate) struct Token<'a> {
+    pub content: &'a str,
+    offset: usize,
+    color: Option<&'a str>,
+    font_style: u8,
+    html_style: Option<Vec<(String, String)>>,
+    scopes: Option<Vec<String>>,
+}
+
+impl Token<'_> {
+    fn is_decorated(&self) -> bool {
+        self.font_style & (font_style::UNDERLINE | font_style::STRIKETHROUGH) != 0
     }
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let bytes = code.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            let end = if i > start && bytes[i - 1] == b'\r' {
-                i - 1
-            } else {
-                i
-            };
-            lines.push((&code[start..end], start));
-            start = i + 1;
+
+    pub fn has_style(&self) -> bool {
+        self.html_style.as_ref().map_or_else(
+            || {
+                standard_style(self.color, None, self.font_style)
+                    .next()
+                    .is_some()
+            },
+            |style| !style.is_empty(),
+        )
+    }
+
+    pub fn write_style(&self, out: &mut String, write: impl Fn(&mut String, &str)) {
+        write_style(
+            out,
+            self.html_style.as_deref(),
+            standard_style(self.color, None, self.font_style),
+            write,
+        );
+    }
+}
+
+pub(crate) struct BorrowedTokens<'a> {
+    pub tokens: Vec<Vec<Token<'a>>>,
+    pub fg: String,
+    pub bg: String,
+    pub theme_name: String,
+    pub root_style: Option<String>,
+}
+
+impl From<BorrowedTokens<'_>> for TokensResult {
+    fn from(result: BorrowedTokens<'_>) -> Self {
+        Self {
+            tokens: result
+                .tokens
+                .into_iter()
+                .map(|line| {
+                    line.into_iter()
+                        .map(|token| ThemedToken {
+                            content: token.content.to_owned(),
+                            offset: token.offset,
+                            color: token.color.map(str::to_owned),
+                            bg_color: None,
+                            font_style: token.font_style,
+                            html_style: token.html_style,
+                            scopes: token.scopes,
+                        })
+                        .collect()
+                })
+                .collect(),
+            fg: result.fg,
+            bg: result.bg,
+            theme_name: result.theme_name,
+            root_style: result.root_style,
         }
-        i += 1;
     }
-    lines.push((&code[start..], start));
-    lines
+}
+
+/// Port of Shiki's `splitLines` (without line endings): `(line, offset)`.
+fn split_lines(code: &str) -> impl Iterator<Item = (&str, usize)> {
+    let mut offset = 0;
+    code.split('\n').map(move |line| {
+        let start = offset;
+        let end = start + line.len();
+        offset = end + 1;
+        let line = if end < code.len() {
+            line.strip_suffix('\r').unwrap_or(line)
+        } else {
+            line
+        };
+        (line, start)
+    })
 }
 
 /// Tokens, line by line.
-type Lines = Vec<Vec<ThemedToken>>;
+type Lines<'a> = Vec<Vec<Token<'a>>>;
 
 /// Tokenizes with one theme. Port of `codeToTokensBase` / `_tokenizeWithTheme`.
-pub(crate) fn tokenize_with_theme(
+fn tokenize_with_theme<'a>(
     highlighter: &Highlighter,
-    code: &str,
+    code: &'a str,
     lang: &str,
-    theme: &Theme,
-    options: &HighlightOptions,
-) -> Result<(Lines, Option<Arc<StateStack>>)> {
+    theme: &'a Theme,
+    options: &'a HighlightOptions,
+) -> Result<Lines<'a>> {
     let lang = highlighter.resolve_alias(lang);
-    if is_plain_lang(&lang) {
-        return Ok((plain_tokens(code), None));
+    if is_plain_lang(lang) {
+        return Ok(plain_tokens(code));
     }
-    let grammar = highlighter.grammar(&lang)?;
+    let grammar = highlighter.grammar(lang)?;
     let tm = &theme.textmate;
-    let mut state: Option<Arc<StateStack>> = None;
+    let mut state: Option<Rc<StateStack>> = None;
+    let mut scratch = LineScratch::default();
     let mut out = Vec::new();
     for (line, line_offset) in split_lines(code) {
         if line.is_empty() {
@@ -151,58 +250,52 @@ pub(crate) fn tokenize_with_theme(
         if options.tokenize_max_line_length > 0
             && line.encode_utf16().count() >= options.tokenize_max_line_length
         {
-            out.push(vec![ThemedToken {
-                content: line.to_string(),
+            out.push(vec![Token {
+                content: line,
                 offset: line_offset,
-                color: Some(String::new()),
+                color: Some(""),
                 ..Default::default()
             }]);
             continue;
         }
-        let result = grammar.tokenize_line(
+        state = Some(grammar.tokenize_line(
             tm,
             line,
             state.as_ref(),
             options.tokenize_time_limit,
             options.include_scopes,
-        );
-        let mut tokens = Vec::with_capacity(result.tokens.len());
-        for (j, token) in result.tokens.iter().enumerate() {
+            &mut scratch,
+        ));
+        let mut tokens = Vec::with_capacity(scratch.tokens.len());
+        let mut raw = scratch.tokens.drain(..).peekable();
+        while let Some(token) = raw.next() {
             let start = token.start;
-            let next = result.tokens.get(j + 1).map_or(line.len(), |t| t.start);
-            if start == next {
-                continue;
-            }
             // A token can end beyond the line when the grammar matched the
             // line ending, which is not part of the line here.
-            let end = next.min(line.len());
+            let end = raw.peek().map_or(line.len(), |t| t.start.min(line.len()));
             if start >= end {
                 continue;
             }
-            let color = theme
-                .token_color(token.attributes.foreground, &options.color_replacements)
-                .map(str::to_owned);
-            tokens.push(ThemedToken {
-                content: line[start..end].to_string(),
+            let color = theme.token_color(token.attributes.foreground, &options.color_replacements);
+            tokens.push(Token {
+                content: &line[start..end],
                 offset: line_offset + start,
                 color,
                 font_style: token.attributes.font_style,
-                scopes: token.scopes.clone(),
+                scopes: token.scopes,
                 ..Default::default()
             });
         }
         out.push(tokens);
-        state = Some(result.state);
     }
-    Ok((out, state))
+    Ok(out)
 }
 
-fn plain_tokens(code: &str) -> Vec<Vec<ThemedToken>> {
+fn plain_tokens(code: &str) -> Lines<'_> {
     split_lines(code)
-        .into_iter()
         .map(|(line, offset)| {
-            vec![ThemedToken {
-                content: line.to_string(),
+            vec![Token {
+                content: line,
                 offset,
                 ..Default::default()
             }]
@@ -211,18 +304,19 @@ fn plain_tokens(code: &str) -> Vec<Vec<ThemedToken>> {
 }
 
 /// Port of Shiki's `codeToTokens`, with whitespace merging from `codeToHast`.
-pub(crate) fn code_to_tokens(
-    highlighter: &Highlighter,
-    code: &str,
-    options: &HighlightOptions,
+pub(crate) fn code_to_tokens<'a>(
+    highlighter: &'a Highlighter,
+    code: &'a str,
+    options: &'a HighlightOptions,
     merge_whitespaces: MergeWhitespaces,
-) -> Result<TokensResult> {
+) -> Result<BorrowedTokens<'a>> {
     let mut result = match &options.theme {
         ThemeSelection::Single(name) => {
-            let theme = highlighter.theme_arc(name)?;
-            let (tokens, _) =
-                tokenize_with_theme(highlighter, code, &options.lang, &theme, options)?;
-            TokensResult {
+            let theme = highlighter
+                .theme(name)
+                .ok_or_else(|| Error::UnknownTheme(name.clone()))?;
+            let tokens = tokenize_with_theme(highlighter, code, &options.lang, theme, options)?;
+            BorrowedTokens {
                 tokens,
                 fg: theme
                     .replace_color(&theme.fg, &options.color_replacements)
@@ -250,26 +344,26 @@ pub(crate) fn code_to_tokens(
         )?,
     };
     result.tokens = match merge_whitespaces {
-        MergeWhitespaces::Merge => merge_whitespace_tokens(result.tokens),
+        MergeWhitespaces::Merge => merge_whitespace_tokens(result.tokens, code),
         MergeWhitespaces::Never => split_whitespace_tokens(result.tokens),
         MergeWhitespaces::Auto | MergeWhitespaces::Keep => result.tokens,
     };
     if options.merge_same_style_tokens {
-        result.tokens = merge_adjacent_styled_tokens(result.tokens);
+        result.tokens = merge_adjacent_styled_tokens(result.tokens, code);
     }
     Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn multi_theme_tokens(
-    highlighter: &Highlighter,
-    code: &str,
-    options: &HighlightOptions,
+fn multi_theme_tokens<'a>(
+    highlighter: &'a Highlighter,
+    code: &'a str,
+    options: &'a HighlightOptions,
     themes: &[(String, String)],
     default_color: &DefaultColor,
     prefix: &str,
     rendering: ColorsRendering,
-) -> Result<TokensResult> {
+) -> Result<BorrowedTokens<'a>> {
     let mut sorted: Vec<&(String, String)> = themes.iter().filter(|(_, t)| !t.is_empty()).collect();
     if sorted.is_empty() {
         return Err(Error::InvalidOptions("`themes` must not be empty".into()));
@@ -291,41 +385,22 @@ fn multi_theme_tokens(
             ));
         }
     }
-    let resolved: Vec<Arc<Theme>> = sorted
+    let resolved: Vec<&Theme> = sorted
         .iter()
-        .map(|(_, name)| highlighter.theme_arc(name))
-        .collect::<Result<_>>()?;
-    let per_theme: Vec<Vec<Vec<ThemedToken>>> = resolved
-        .iter()
-        .map(|theme| {
-            tokenize_with_theme(highlighter, code, &options.lang, theme, options).map(|r| r.0)
+        .map(|(_, name)| {
+            highlighter
+                .theme(name)
+                .ok_or_else(|| Error::UnknownTheme(name.clone()))
         })
         .collect::<Result<_>>()?;
-    let synced = sync_themes_tokenization(&per_theme);
+    let per_theme: Vec<Lines<'_>> = resolved
+        .iter()
+        .map(|theme| tokenize_with_theme(highlighter, code, &options.lang, theme, options))
+        .collect::<Result<_>>()?;
     let order: Vec<&str> = sorted.iter().map(|(c, _)| c.as_str()).collect();
-
-    let line_count = synced[0].len();
-    let mut tokens = Vec::with_capacity(line_count);
-    for line in 0..line_count {
-        let mut out_line = Vec::with_capacity(synced[0][line].len());
-        for (idx, first) in synced[0][line].iter().enumerate() {
-            let variants: Vec<&ThemedToken> = synced.iter().map(|t| t[line][idx].token).collect();
-            out_line.push(ThemedToken {
-                content: first.token.content[first.start..first.end].to_owned(),
-                offset: first.token.offset + first.start,
-                html_style: Some(flat_token_variants(
-                    &variants,
-                    &order,
-                    prefix,
-                    default_color,
-                    rendering,
-                )),
-                scopes: first.token.scopes.clone(),
-                ..Default::default()
-            });
-        }
-        tokens.push(out_line);
-    }
+    let tokens = sync_themes_tokenization(&per_theme, |variants| {
+        flat_token_variants(variants, &order, prefix, default_color, rendering)
+    });
 
     let replacements = &options.color_replacements;
     let map_colors = |fg: bool| -> String {
@@ -374,7 +449,7 @@ fn multi_theme_tokens(
             .join(" ")
     );
     let root_style = (*default_color == DefaultColor::None).then(|| format!("{fg};{bg}"));
-    Ok(TokensResult {
+    Ok(BorrowedTokens {
         tokens,
         fg,
         bg,
@@ -384,37 +459,35 @@ fn multi_theme_tokens(
 }
 
 /// Port of `flatTokenVariants`.
-fn flat_token_variants(
-    variants: &[&ThemedToken],
+fn flat_token_variants<'a>(
+    variants: &[&Token<'a>],
     order: &[&str],
     prefix: &str,
     default_color: &DefaultColor,
     rendering: ColorsRendering,
 ) -> Vec<(String, String)> {
-    let styles: Vec<Vec<(String, String)>> = variants.iter().map(|t| t.style()).collect();
-    let mut keys: Vec<String> = Vec::new();
-    for style in &styles {
-        for (k, _) in style {
-            if !keys.contains(k) {
-                keys.push(k.clone());
+    // Theme variants use the four standard foreground and font declarations.
+    let mut keys = [""; 4];
+    let mut key_count = 0;
+    for variant in variants {
+        for (key, _) in standard_style(variant.color, None, variant.font_style) {
+            if !keys[..key_count].contains(&key) {
+                keys[key_count] = key;
+                key_count += 1;
             }
         }
     }
-    let get = |style: &[(String, String)], key: &str| -> String {
-        style
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.clone())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "inherit".to_string())
+    let get = |variant: &Token<'a>, key: &str| {
+        standard_style(variant.color, None, variant.font_style)
+            .find(|(k, _)| *k == key)
+            .map_or("inherit", |(_, value)| value)
     };
-    let var_key = |idx: usize, key: &str| -> String {
-        let suffix = match key {
-            "color" => String::new(),
-            "background-color" => "-bg".to_string(),
-            other => format!("-{other}"),
-        };
-        format!("{prefix}{}{suffix}", order[idx])
+    let var_key = |idx: usize, key: &str| {
+        if key == "color" {
+            format!("{prefix}{}", order[idx])
+        } else {
+            format!("{prefix}{}-{key}", order[idx])
+        }
     };
     let mut merged: Vec<(String, String)> = Vec::new();
     let mut set = |k: String, v: String| {
@@ -424,76 +497,78 @@ fn flat_token_variants(
             merged.push((k, v));
         }
     };
-    for (idx, style) in styles.iter().enumerate() {
-        for key in &keys {
-            let value = get(style, key);
-            let is_color_key = key == "color" || key == "background-color";
-            if idx == 0 && *default_color != DefaultColor::None && is_color_key {
-                if *default_color == DefaultColor::LightDark && styles.len() > 1 {
+    for (idx, variant) in variants.iter().enumerate() {
+        for &key in &keys[..key_count] {
+            let value = get(variant, key);
+            if idx == 0 && *default_color != DefaultColor::None && key == "color" {
+                if *default_color == DefaultColor::LightDark && variants.len() > 1 {
                     let li = order.iter().position(|c| *c == "light").unwrap_or(0);
                     let di = order.iter().position(|c| *c == "dark").unwrap_or(0);
                     set(
-                        key.clone(),
+                        key.to_owned(),
                         format!(
                             "light-dark({}, {})",
-                            get(&styles[li], key),
-                            get(&styles[di], key)
+                            get(variants[li], key),
+                            get(variants[di], key)
                         ),
                     );
                     if rendering == ColorsRendering::CssVars {
-                        set(var_key(idx, key), value);
+                        set(var_key(idx, key), value.to_owned());
                     }
                 } else {
-                    set(key.clone(), value);
+                    set(key.to_owned(), value.to_owned());
                 }
             } else if rendering == ColorsRendering::CssVars {
-                set(var_key(idx, key), value);
+                set(var_key(idx, key), value.to_owned());
             }
         }
     }
     merged
 }
 
-struct TokenSpan<'a> {
-    token: &'a ThemedToken,
-    start: usize,
-    end: usize,
-}
-
 /// Port of `syncThemesTokenization`: splits tokens so that every theme has the
 /// same token boundaries.
-fn sync_themes_tokenization(themes: &[Lines]) -> Vec<Vec<Vec<TokenSpan<'_>>>> {
+fn sync_themes_tokenization<'a>(
+    themes: &[Lines<'a>],
+    mut style: impl FnMut(&[&Token<'a>]) -> Vec<(String, String)>,
+) -> Lines<'a> {
     let count = themes.len();
-    let mut out: Vec<Vec<Vec<TokenSpan<'_>>>> = (0..count).map(|_| Vec::new()).collect();
+    let mut out = Vec::with_capacity(themes[0].len());
+    let mut cursors = vec![(0, 0); count];
+    let mut variants = Vec::with_capacity(count);
     for i in 0..themes[0].len() {
-        let lines: Vec<&Vec<ThemedToken>> = themes.iter().map(|t| &t[i]).collect();
-        let mut out_lines: Vec<Vec<TokenSpan<'_>>> = (0..count).map(|_| Vec::new()).collect();
+        let mut line = Vec::with_capacity(themes[0][i].len());
         // Each theme tracks the current token and the bytes already emitted from it.
-        let mut cursors = vec![(0, 0); count];
-        while let Some(len) =
-            lines
-                .iter()
-                .zip(&cursors)
-                .try_fold(usize::MAX, |min, (line, &(index, start))| {
-                    line.get(index)
-                        .map(|token| min.min(token.content.len() - start))
-                })
-        {
-            for n in 0..count {
-                let (index, start) = cursors[n];
-                let token = &lines[n][index];
-                let end = start + len;
-                out_lines[n].push(TokenSpan { token, start, end });
-                cursors[n] = if end == token.content.len() {
-                    (index + 1, 0)
-                } else {
-                    (index, end)
-                };
+        cursors.fill((0, 0));
+        loop {
+            variants.clear();
+            let len = themes.iter().zip(&cursors).try_fold(
+                usize::MAX,
+                |min, (theme, &(index, start))| {
+                    let token = theme[i].get(index)?;
+                    variants.push(token);
+                    Some(min.min(token.content.len() - start))
+                },
+            );
+            let Some(len) = len else { break };
+            let first = variants[0];
+            let start = cursors[0].1;
+            line.push(Token {
+                content: &first.content[start..start + len],
+                offset: first.offset + start,
+                html_style: Some(style(&variants)),
+                scopes: first.scopes.clone(),
+                ..Default::default()
+            });
+            for ((index, start), token) in cursors.iter_mut().zip(&variants) {
+                *start += len;
+                if *start == token.content.len() {
+                    *index += 1;
+                    *start = 0;
+                }
             }
         }
-        for (n, line) in out_lines.into_iter().enumerate() {
-            out[n].push(line);
-        }
+        out.push(line);
     }
     out
 }
@@ -503,34 +578,32 @@ fn is_js_whitespace_only(s: &str) -> bool {
 }
 
 /// Port of `mergeWhitespaceTokens`.
-fn merge_whitespace_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>> {
+fn merge_whitespace_tokens<'a>(lines: Lines<'a>, code: &'a str) -> Lines<'a> {
     lines
         .into_iter()
         .map(|line| {
+            if line.len() < 2 {
+                return line;
+            }
             let mut out = Vec::with_capacity(line.len());
-            let mut carry = String::new();
-            let mut first_offset: Option<usize> = None;
+            let mut first_offset = None;
             let len = line.len();
-            for (idx, token) in line.into_iter().enumerate() {
+            for (idx, mut token) in line.into_iter().enumerate() {
                 let could_merge = !token.is_decorated();
-                if could_merge && is_js_whitespace_only(&token.content) && idx + 1 < len {
+                if could_merge && is_js_whitespace_only(token.content) && idx + 1 < len {
                     first_offset.get_or_insert(token.offset);
-                    carry.push_str(&token.content);
-                } else if !carry.is_empty() {
-                    let offset = first_offset.take().unwrap_or(token.offset);
+                } else if let Some(offset) = first_offset.take() {
                     if could_merge {
-                        let mut merged = token;
-                        merged.content = std::mem::take(&mut carry) + &merged.content;
-                        merged.offset = offset;
-                        out.push(merged);
+                        token.content = &code[offset..token.offset + token.content.len()];
+                        token.offset = offset;
                     } else {
-                        out.push(ThemedToken {
-                            content: std::mem::take(&mut carry),
+                        out.push(Token {
+                            content: &code[offset..token.offset],
                             offset,
                             ..Default::default()
                         });
-                        out.push(token);
                     }
+                    out.push(token);
                 } else {
                     out.push(token);
                 }
@@ -541,17 +614,18 @@ fn merge_whitespace_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>
 }
 
 /// Port of `splitWhitespaceTokens`.
-fn split_whitespace_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>> {
+fn split_whitespace_tokens(lines: Lines<'_>) -> Lines<'_> {
     lines
         .into_iter()
         .map(|line| {
             let mut out = Vec::with_capacity(line.len());
-            for token in line {
-                if is_js_whitespace_only(&token.content) {
+            for mut token in line {
+                if is_js_whitespace_only(token.content) {
                     out.push(token);
                     continue;
                 }
-                let content = token.content.as_str();
+                let content = token.content;
+                let offset = token.offset;
                 let trimmed_start = content.trim_start_matches(crate::grammar::is_js_whitespace);
                 let leading = content.len() - trimmed_start.len();
                 let middle = trimmed_start.trim_end_matches(crate::grammar::is_js_whitespace);
@@ -561,20 +635,19 @@ fn split_whitespace_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>
                     continue;
                 }
                 if leading > 0 {
-                    out.push(ThemedToken {
-                        content: content[..leading].to_string(),
-                        offset: token.offset,
+                    out.push(Token {
+                        content: &content[..leading],
+                        offset,
                         ..Default::default()
                     });
                 }
-                let mut mid = token.clone();
-                mid.content = middle.to_string();
-                mid.offset = token.offset + leading;
-                out.push(mid);
+                token.content = middle;
+                token.offset = offset + leading;
+                out.push(token);
                 if trailing > 0 {
-                    out.push(ThemedToken {
-                        content: content[content.len() - trailing..].to_string(),
-                        offset: token.offset + leading + middle.len(),
+                    out.push(Token {
+                        content: &content[content.len() - trailing..],
+                        offset: offset + leading + middle.len(),
                         ..Default::default()
                     });
                 }
@@ -585,19 +658,42 @@ fn split_whitespace_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>
 }
 
 /// Port of `mergeAdjacentStyledTokens`.
-fn merge_adjacent_styled_tokens(lines: Vec<Vec<ThemedToken>>) -> Vec<Vec<ThemedToken>> {
+fn merge_adjacent_styled_tokens<'a>(lines: Lines<'a>, code: &'a str) -> Lines<'a> {
+    let (mut prev_css, mut token_css) = (String::new(), String::new());
     lines
         .into_iter()
         .map(|line| {
-            let mut out: Vec<ThemedToken> = Vec::with_capacity(line.len());
+            if line.len() < 2 {
+                return line;
+            }
+            let mut out: Vec<Token<'_>> = Vec::with_capacity(line.len());
             for token in line {
                 if let Some(prev) = out.last_mut() {
-                    if !prev.is_decorated()
-                        && !token.is_decorated()
-                        && prev.style_string() == token.style_string()
-                    {
-                        prev.content.push_str(&token.content);
-                        continue;
+                    if !prev.is_decorated() && !token.is_decorated() {
+                        let ordinary_comparison = [&*prev, &token].iter().all(|token| {
+                            token.html_style.is_none()
+                                && !token.color.is_some_and(|c| c.contains(';'))
+                        });
+                        let same_style = if ordinary_comparison {
+                            standard_style(prev.color, None, prev.font_style).eq(standard_style(
+                                token.color,
+                                None,
+                                token.font_style,
+                            ))
+                        } else if prev.html_style.is_some() && prev.html_style == token.html_style {
+                            true
+                        } else {
+                            // Custom property names and values can include CSS delimiters.
+                            prev_css.clear();
+                            token_css.clear();
+                            prev.write_style(&mut prev_css, String::push_str);
+                            token.write_style(&mut token_css, String::push_str);
+                            prev_css == token_css
+                        };
+                        if same_style {
+                            prev.content = &code[prev.offset..token.offset + token.content.len()];
+                            continue;
+                        }
                     }
                 }
                 out.push(token);
@@ -613,8 +709,14 @@ mod tests {
 
     #[test]
     fn splits_lines_like_shiki() {
-        assert_eq!(split_lines(""), vec![("", 0)]);
-        assert_eq!(split_lines("a\r\nb\n"), vec![("a", 0), ("b", 3), ("", 5)]);
-        assert_eq!(split_lines("a\rb"), vec![("a\rb", 0)]);
+        assert_eq!(split_lines("").collect::<Vec<_>>(), vec![("", 0)]);
+        assert_eq!(
+            split_lines("a\r\nb\n").collect::<Vec<_>>(),
+            vec![("a", 0), ("b", 3), ("", 5)]
+        );
+        assert_eq!(
+            split_lines("a\rb\r").collect::<Vec<_>>(),
+            vec![("a\rb\r", 0)]
+        );
     }
 }

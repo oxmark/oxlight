@@ -2,42 +2,51 @@
 //! of `hast-util-to-html`.
 
 use crate::options::HighlightOptions;
-use crate::tokens::TokensResult;
+use crate::tokens::BorrowedTokens;
 
 /// Escapes text content: `&` and `<`, as hexadecimal references.
 pub(crate) fn escape_text(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&#x26;"),
-            '<' => out.push_str("&#x3C;"),
-            _ => out.push(ch),
-        }
-    }
+    escape(out, text, |byte| match byte {
+        b'&' => Some("&#x26;"),
+        b'<' => Some("&#x3C;"),
+        _ => None,
+    });
 }
 
 /// Escapes a double quoted attribute value.
-pub(crate) fn escape_attribute(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&#x26;"),
-            '"' => out.push_str("&#x22;"),
-            '\'' => out.push_str("&#x27;"),
-            '`' => out.push_str("&#x60;"),
-            _ => out.push(ch),
+fn escape_attribute(out: &mut String, text: &str) {
+    escape(out, text, |byte| match byte {
+        b'&' => Some("&#x26;"),
+        b'"' => Some("&#x22;"),
+        b'\'' => Some("&#x27;"),
+        b'`' => Some("&#x60;"),
+        _ => None,
+    });
+}
+
+fn escape(out: &mut String, text: &str, entity: impl Fn(u8) -> Option<&'static str>) {
+    let mut start = 0;
+    for (i, byte) in text.bytes().enumerate() {
+        if let Some(entity) = entity(byte) {
+            // ASCII delimiters always fall on UTF-8 boundaries.
+            out.push_str(&text[start..i]);
+            out.push_str(entity);
+            start = i + 1;
         }
     }
+    out.push_str(&text[start..]);
 }
 
 fn attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    escape_attribute(value, out);
+    escape_attribute(out, value);
     out.push('"');
 }
 
 /// Renders tokens to the `<pre class="shiki">` markup of Shiki.
-pub(crate) fn tokens_to_html(result: &TokensResult, options: &HighlightOptions) -> String {
+pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
     let mut out = String::with_capacity(
         result
             .tokens
@@ -46,14 +55,19 @@ pub(crate) fn tokens_to_html(result: &TokensResult, options: &HighlightOptions) 
             .sum::<usize>()
             + 128,
     );
-    out.push_str("<pre");
-    attribute(&mut out, "class", &format!("shiki {}", result.theme_name));
+    out.push_str("<pre class=\"shiki ");
+    escape_attribute(&mut out, &result.theme_name);
+    out.push('"');
     if options.root_style {
-        let style = match &result.root_style {
-            Some(style) => style.clone(),
-            None => format!("background-color:{};color:{}", result.bg, result.fg),
-        };
-        attribute(&mut out, "style", &style);
+        if let Some(style) = &result.root_style {
+            attribute(&mut out, "style", style);
+        } else {
+            out.push_str(" style=\"background-color:");
+            escape_attribute(&mut out, &result.bg);
+            out.push_str(";color:");
+            escape_attribute(&mut out, &result.fg);
+            out.push('"');
+        }
     }
     if let Some(tabindex) = &options.tabindex {
         attribute(&mut out, "tabindex", tabindex);
@@ -66,12 +80,13 @@ pub(crate) fn tokens_to_html(result: &TokensResult, options: &HighlightOptions) 
         out.push_str("<span class=\"line\">");
         for token in line {
             out.push_str("<span");
-            let style = token.style_string();
-            if !style.is_empty() {
-                attribute(&mut out, "style", &style);
+            if token.has_style() {
+                out.push_str(" style=\"");
+                token.write_style(&mut out, escape_attribute);
+                out.push('"');
             }
             out.push('>');
-            escape_text(&token.content, &mut out);
+            escape_text(token.content, &mut out);
             out.push_str("</span>");
         }
         out.push_str("</span>");

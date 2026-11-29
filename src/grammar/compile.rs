@@ -71,7 +71,7 @@ pub(crate) fn compile(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Comp
     let mut c = Compiler {
         lookup,
         instances: vec![Instance {
-            raw: root,
+            raw: root.clone(),
             base: (0, self_rule),
         }],
         included: HashMap::new(),
@@ -81,10 +81,9 @@ pub(crate) fn compile(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Comp
     let root_id = c.rule_id((0, self_rule), &Repo::top(0));
 
     let mut injections = Vec::new();
-    let root_injections: Vec<(String, RawIdx)> = c.instances[0].raw.injections.clone();
-    for (selector, idx) in root_injections {
-        let rule_id = c.rule_id((0, idx), &Repo::top(0));
-        for m in create_matchers(&selector) {
+    for (selector, idx) in &root.injections {
+        let rule_id = c.rule_id((0, *idx), &Repo::top(0));
+        for m in create_matchers(selector) {
             injections.push(Injection {
                 matcher: m.matcher,
                 rule_id,
@@ -205,15 +204,16 @@ impl Compiler<'_> {
                 },
             )
         } else if desc.begin.is_none() {
+            let mut merged;
             let repo = if desc.repository.is_some() {
-                let mut merged = repo.clone();
+                merged = repo.clone();
                 merged.layers.push(Layer::Rule(inst, key.1));
-                merged
+                &merged
             } else {
-                repo.clone()
+                repo
             };
-            let patterns = desc.patterns.clone().unwrap_or_default();
-            let (patterns, has_missing_patterns) = self.patterns(inst, &patterns, &repo);
+            let patterns = desc.patterns.as_deref().unwrap_or_default();
+            let (patterns, has_missing_patterns) = self.patterns(inst, patterns, repo);
             Rule::new(
                 desc.name.clone(),
                 desc.content_name.clone(),
@@ -233,8 +233,8 @@ impl Compiler<'_> {
                 desc.while_captures.as_ref().or(desc.captures.as_ref()),
                 repo,
             );
-            let patterns = desc.patterns.clone().unwrap_or_default();
-            let (patterns, has_missing_patterns) = self.patterns(inst, &patterns, repo);
+            let patterns = desc.patterns.as_deref().unwrap_or_default();
+            let (patterns, has_missing_patterns) = self.patterns(inst, patterns, repo);
             Rule::new(
                 desc.name.clone(),
                 desc.content_name.clone(),
@@ -258,8 +258,8 @@ impl Compiler<'_> {
                 desc.end_captures.as_ref().or(desc.captures.as_ref()),
                 repo,
             );
-            let patterns = desc.patterns.clone().unwrap_or_default();
-            let (patterns, has_missing_patterns) = self.patterns(inst, &patterns, repo);
+            let patterns = desc.patterns.as_deref().unwrap_or_default();
+            let (patterns, has_missing_patterns) = self.patterns(inst, patterns, repo);
             let end = desc
                 .end
                 .as_deref()
@@ -319,8 +319,11 @@ impl Compiler<'_> {
 
     /// Port of `RuleFactory._compilePatterns`.
     fn patterns(&mut self, inst: InstId, patterns: &[RawIdx], repo: &Repo) -> (Vec<RuleId>, bool) {
+        if patterns.is_empty() {
+            return (Vec::new(), false);
+        }
         let raw = self.instances[inst].raw.clone();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(patterns.len());
         for &idx in patterns {
             let pattern = &raw.rules[idx];
             let rule_id = match pattern.include.as_deref().filter(|i| !i.is_empty()) {
