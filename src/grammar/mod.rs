@@ -6,8 +6,8 @@ pub(crate) mod raw;
 mod rule;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 pub(crate) use compile::GrammarLookup;
@@ -81,21 +81,21 @@ impl TokenAttributes {
 fn standard_token_type(scope: &str) -> u8 {
     let bytes = scope.as_bytes();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    for i in 0..bytes.len() {
+    for (i, byte) in bytes.iter().enumerate() {
+        let (word, kind) = match byte {
+            b'c' => ("comment", 1),
+            b's' => ("string", 2),
+            b'r' => ("regex", 3),
+            b'm' => ("meta.embedded", 0),
+            _ => continue,
+        };
         if i > 0 && is_word(bytes[i - 1]) {
             continue;
         }
-        for (word, kind) in [
-            ("comment", 1),
-            ("string", 2),
-            ("regex", 3),
-            ("meta.embedded", 0),
-        ] {
-            if bytes[i..].starts_with(word.as_bytes()) {
-                let end = i + word.len();
-                if end == bytes.len() || !is_word(bytes[end]) {
-                    return kind;
-                }
+        if bytes[i..].starts_with(word.as_bytes()) {
+            let end = i + word.len();
+            if end == bytes.len() || !is_word(bytes[end]) {
+                return kind;
             }
         }
     }
@@ -109,7 +109,7 @@ fn standard_token_type(scope: &str) -> u8 {
 /// Port of `AttributedScopeStack`.
 #[derive(Debug)]
 pub(crate) struct AttributedScopeStack {
-    scope_path: Arc<ScopeStack>,
+    scope_path: Rc<ScopeStack>,
     attributes: TokenAttributes,
 }
 
@@ -118,24 +118,24 @@ impl AttributedScopeStack {
         scope_name: &str,
         attributes: TokenAttributes,
         theme: &TextMateTheme,
-    ) -> Arc<Self> {
-        let scope_path = Arc::new(ScopeStack {
+    ) -> Rc<Self> {
+        let scope_path = Rc::new(ScopeStack {
             parent: None,
             scope_name: scope_name.to_string(),
         });
         let style = theme.match_path(&scope_path);
         let attributes = attributes.merge(standard_token_type(scope_name), style);
-        Arc::new(Self {
+        Rc::new(Self {
             scope_path,
             attributes,
         })
     }
 
     fn push_attributed(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         scope_path: Option<&str>,
         theme: &TextMateTheme,
-    ) -> Arc<Self> {
+    ) -> Rc<Self> {
         let Some(scope_path) = scope_path else {
             return self.clone();
         };
@@ -144,7 +144,7 @@ impl AttributedScopeStack {
             let new_path = result.scope_path.push(scope);
             let style = theme.match_path(&new_path);
             let attributes = result.attributes.merge(standard_token_type(scope), style);
-            result = Arc::new(Self {
+            result = Rc::new(Self {
                 scope_path: new_path,
                 attributes,
             });
@@ -158,29 +158,27 @@ impl AttributedScopeStack {
     }
 }
 
-static LINE_IDS: AtomicU64 = AtomicU64::new(1);
-
 /// The tokenizer state at the end of a line, needed to tokenize the next one.
 ///
 /// Port of `StateStackImpl`. `enter_pos` and `anchor_pos` are only meaningful
 /// on the line where the frame was pushed (vscode-textmate resets them before
 /// each line); `line_id` records that line.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct StateStack {
-    parent: Option<Arc<StateStack>>,
+    parent: Option<Rc<StateStack>>,
     rule_id: RuleId,
     enter_pos: i64,
     anchor_pos: i64,
-    line_id: u64,
+    line_id: usize,
     begin_rule_captured_eol: bool,
     end_rule: Option<Arc<str>>,
-    name_scopes_list: Arc<AttributedScopeStack>,
-    content_name_scopes_list: Arc<AttributedScopeStack>,
+    name_scopes_list: Rc<AttributedScopeStack>,
+    content_name_scopes_list: Rc<AttributedScopeStack>,
     depth: usize,
 }
 
 impl StateStack {
-    fn enter_pos(&self, line_id: u64) -> i64 {
+    fn enter_pos(&self, line_id: usize) -> i64 {
         if self.line_id == line_id {
             self.enter_pos
         } else {
@@ -188,7 +186,7 @@ impl StateStack {
         }
     }
 
-    fn anchor_pos(&self, line_id: u64) -> i64 {
+    fn anchor_pos(&self, line_id: usize) -> i64 {
         if self.line_id == line_id {
             self.anchor_pos
         } else {
@@ -198,17 +196,17 @@ impl StateStack {
 
     #[allow(clippy::too_many_arguments)]
     fn push(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         rule_id: RuleId,
         enter_pos: i64,
         anchor_pos: i64,
-        line_id: u64,
+        line_id: usize,
         begin_rule_captured_eol: bool,
         end_rule: Option<Arc<str>>,
-        name_scopes_list: Arc<AttributedScopeStack>,
-        content_name_scopes_list: Arc<AttributedScopeStack>,
-    ) -> Arc<Self> {
-        Arc::new(Self {
+        name_scopes_list: Rc<AttributedScopeStack>,
+        content_name_scopes_list: Rc<AttributedScopeStack>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
             parent: Some(self.clone()),
             rule_id,
             enter_pos,
@@ -222,54 +220,32 @@ impl StateStack {
         })
     }
 
-    fn pop(&self) -> Option<Arc<Self>> {
+    fn pop(&self) -> Option<Rc<Self>> {
         self.parent.clone()
     }
 
-    fn safe_pop(self: &Arc<Self>) -> Arc<Self> {
+    fn safe_pop(self: &Rc<Self>) -> Rc<Self> {
         self.parent.clone().unwrap_or_else(|| self.clone())
     }
 
     fn with_content_name_scopes_list(
-        self: &Arc<Self>,
-        list: Arc<AttributedScopeStack>,
-    ) -> Arc<Self> {
-        if Arc::ptr_eq(&self.content_name_scopes_list, &list) {
-            return self.clone();
+        mut self: Rc<Self>,
+        list: Rc<AttributedScopeStack>,
+    ) -> Rc<Self> {
+        if !Rc::ptr_eq(&self.content_name_scopes_list, &list) {
+            Rc::make_mut(&mut self).content_name_scopes_list = list;
         }
-        Arc::new(Self {
-            parent: self.parent.clone(),
-            rule_id: self.rule_id,
-            enter_pos: self.enter_pos,
-            anchor_pos: self.anchor_pos,
-            line_id: self.line_id,
-            begin_rule_captured_eol: self.begin_rule_captured_eol,
-            end_rule: self.end_rule.clone(),
-            name_scopes_list: self.name_scopes_list.clone(),
-            content_name_scopes_list: list,
-            depth: self.depth,
-        })
+        self
     }
 
-    fn with_end_rule(self: &Arc<Self>, end_rule: String) -> Arc<Self> {
-        if self.end_rule.as_deref() == Some(end_rule.as_str()) {
-            return self.clone();
+    fn with_end_rule(mut self: Rc<Self>, end_rule: String) -> Rc<Self> {
+        if self.end_rule.as_deref() != Some(end_rule.as_str()) {
+            Rc::make_mut(&mut self).end_rule = Some(end_rule.into());
         }
-        Arc::new(Self {
-            parent: self.parent.clone(),
-            rule_id: self.rule_id,
-            enter_pos: self.enter_pos,
-            anchor_pos: self.anchor_pos,
-            line_id: self.line_id,
-            begin_rule_captured_eol: self.begin_rule_captured_eol,
-            end_rule: Some(end_rule.into()),
-            name_scopes_list: self.name_scopes_list.clone(),
-            content_name_scopes_list: self.content_name_scopes_list.clone(),
-            depth: self.depth,
-        })
+        self
     }
 
-    fn has_same_rule_as(&self, other: &StateStack, line_id: u64) -> bool {
+    fn has_same_rule_as(&self, other: &StateStack, line_id: usize) -> bool {
         let other_enter = other.enter_pos(line_id);
         let mut el = Some(self);
         while let Some(e) = el {
@@ -298,13 +274,13 @@ pub(crate) struct RawToken {
     pub scopes: Option<Vec<String>>,
 }
 
-struct LineTokens {
-    tokens: Vec<RawToken>,
+struct LineTokens<'a> {
+    tokens: &'a mut Vec<RawToken>,
     last_end: i64,
     with_scopes: bool,
 }
 
-impl LineTokens {
+impl LineTokens<'_> {
     fn produce(&mut self, stack: &StateStack, end: usize) {
         self.produce_from_scopes(&stack.content_name_scopes_list, end);
     }
@@ -337,7 +313,7 @@ impl LineTokens {
         self.last_end = end;
     }
 
-    fn finish(mut self, stack: &StateStack, line_length: usize) -> Vec<RawToken> {
+    fn finish(mut self, stack: &StateStack, line_length: usize) {
         if self
             .tokens
             .last()
@@ -352,7 +328,6 @@ impl LineTokens {
                 t.start = 0;
             }
         }
-        self.tokens
     }
 }
 
@@ -370,14 +345,45 @@ enum ListKind {
 struct ScannerKey {
     rule_id: RuleId,
     kind: ListKind,
-    end: Option<Arc<str>>,
+    end: Arc<str>,
 }
 
 /// The pattern list of a rule and its compiled scanners, one per anchor variant.
 struct ScannerSet {
     list: Vec<RegExpSource>,
     has_anchors: bool,
-    slots: [Option<Arc<CompiledScanner>>; 4],
+    slots: [OnceLock<Arc<CompiledScanner>>; 4],
+}
+
+impl ScannerSet {
+    fn new(list: Vec<RegExpSource>) -> Self {
+        Self {
+            has_anchors: list.iter().any(|source| source.has_anchor),
+            list,
+            slots: Default::default(),
+        }
+    }
+
+    fn scanner(&self, allow_a: bool, allow_g: bool) -> Arc<CompiledScanner> {
+        let slot = if self.has_anchors {
+            (allow_a as usize) * 2 + allow_g as usize
+        } else {
+            0
+        };
+        self.slots[slot]
+            .get_or_init(|| {
+                let sources: Vec<&str> = self
+                    .list
+                    .iter()
+                    .map(|source| source.resolve_anchors(allow_a, allow_g))
+                    .collect();
+                Arc::new(CompiledScanner {
+                    scanner: Scanner::new(&sources),
+                    rule_ids: self.list.iter().map(|source| source.rule_id).collect(),
+                })
+            })
+            .clone()
+    }
 }
 
 struct CompiledScanner {
@@ -387,34 +393,37 @@ struct CompiledScanner {
 
 const MAX_DYNAMIC_SCANNERS: usize = 64;
 
-#[derive(Default)]
-struct ScannerCaches {
-    fixed: HashMap<ScannerKey, ScannerSet>,
-    dynamic: HashMap<ScannerKey, ScannerSet>,
-}
-
 /// A grammar compiled for one root scope, with all the grammars it includes.
 pub(crate) struct Grammar {
     rules: Vec<Rule>,
     root_id: RuleId,
     injections: Vec<Injection>,
-    scanners: Mutex<ScannerCaches>,
+    fixed_scanners: Box<[[OnceLock<Box<ScannerSet>>; 2]]>,
+    dynamic_scanners: Mutex<HashMap<ScannerKey, Arc<ScannerSet>>>,
 }
 
-/// Result of tokenizing one line.
-pub(crate) struct LineResult {
+/// Scratch storage for successive lines in one document.
+#[derive(Default)]
+pub(crate) struct LineScratch {
+    line_id: usize,
+    text: String,
     pub tokens: Vec<RawToken>,
-    pub state: Arc<StateStack>,
+    caches: RefCell<HashMap<(usize, usize), LineScannerCache>>,
+    prefixes: RefCell<HashMap<(usize, usize), LineScannerCache>>,
 }
 
 impl Grammar {
     pub fn new(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Self {
         let compiled = compile::compile(root, lookup);
+        let fixed_scanners = (0..compiled.rules.len())
+            .map(|_| Default::default())
+            .collect();
         Self {
             rules: compiled.rules,
             root_id: compiled.root_id,
             injections: compiled.injections,
-            scanners: Mutex::default(),
+            fixed_scanners,
+            dynamic_scanners: Mutex::default(),
         }
     }
 
@@ -500,49 +509,33 @@ impl Grammar {
             (RuleKind::BeginWhile { while_, .. }, ListKind::While) => while_.has_back_references,
             _ => false,
         };
-        let end = if uses_end { end.cloned() } else { None };
+        let Some(end) = end.filter(|_| uses_end) else {
+            let slot = match kind {
+                ListKind::Patterns => 0,
+                ListKind::While => 1,
+            };
+            return self.fixed_scanners[id as usize][slot]
+                .get_or_init(|| Box::new(ScannerSet::new(self.build_list(id, kind, None))))
+                .scanner(allow_a, allow_g);
+        };
         let key = ScannerKey {
             rule_id: id,
             kind,
-            end,
+            end: end.clone(),
         };
-        let mut caches = self.scanners.lock().unwrap_or_else(|e| e.into_inner());
-        let scanners = if key.end.is_some() {
-            let dynamic = &mut caches.dynamic;
-            if dynamic.len() == MAX_DYNAMIC_SCANNERS && !dynamic.contains_key(&key) {
-                dynamic.clear();
-            }
-            dynamic
-        } else {
-            &mut caches.fixed
-        };
-        let set = scanners.entry(key).or_insert_with_key(|key| {
-            let list = self.build_list(id, kind, key.end.as_deref());
-            ScannerSet {
-                has_anchors: list.iter().any(|s| s.has_anchor),
-                list,
-                slots: Default::default(),
-            }
-        });
-        let slot = if set.has_anchors {
-            (allow_a as usize) * 2 + allow_g as usize
-        } else {
-            0
-        };
-        if let Some(compiled) = &set.slots[slot] {
-            return compiled.clone();
+        let mut scanners = self
+            .dynamic_scanners
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if scanners.len() == MAX_DYNAMIC_SCANNERS && !scanners.contains_key(&key) {
+            scanners.clear();
         }
-        let sources: Vec<&str> = set
-            .list
-            .iter()
-            .map(|s| s.resolve_anchors(allow_a, allow_g))
-            .collect();
-        let compiled = Arc::new(CompiledScanner {
-            scanner: Scanner::new(&sources),
-            rule_ids: set.list.iter().map(|s| s.rule_id).collect(),
+        let set = scanners.entry(key).or_insert_with_key(|key| {
+            Arc::new(ScannerSet::new(self.build_list(id, kind, Some(&key.end))))
         });
-        set.slots[slot] = Some(compiled.clone());
-        compiled
+        let set = set.clone();
+        drop(scanners);
+        set.scanner(allow_a, allow_g)
     }
 
     /// Tokenizes one line (without its line ending).
@@ -550,11 +543,12 @@ impl Grammar {
         &self,
         theme: &TextMateTheme,
         line: &str,
-        prev: Option<&Arc<StateStack>>,
+        prev: Option<&Rc<StateStack>>,
         time_limit: Option<std::time::Duration>,
         with_scopes: bool,
-    ) -> LineResult {
-        let line_id = LINE_IDS.fetch_add(1, Ordering::Relaxed);
+        scratch: &mut LineScratch,
+    ) -> Rc<StateStack> {
+        scratch.line_id += 1;
         let (is_first_line, state) = match prev {
             Some(prev) => (false, prev.clone()),
             None => {
@@ -571,15 +565,15 @@ impl Grammar {
                     Some(name) => {
                         AttributedScopeStack::create_root(name, default_attributes, theme)
                     }
-                    None => Arc::new(AttributedScopeStack {
-                        scope_path: Arc::new(ScopeStack {
+                    None => Rc::new(AttributedScopeStack {
+                        scope_path: Rc::new(ScopeStack {
                             parent: None,
                             scope_name: "unknown".into(),
                         }),
                         attributes: default_attributes,
                     }),
                 };
-                let state = Arc::new(StateStack {
+                let state = Rc::new(StateStack {
                     parent: None,
                     rule_id: self.root_id,
                     enter_pos: -1,
@@ -594,38 +588,53 @@ impl Grammar {
                 (true, state)
             }
         };
-        let mut text = String::with_capacity(line.len() + 1);
+        let text = &mut scratch.text;
+        text.clear();
         text.push_str(line);
         text.push('\n');
+        scratch.tokens.clear();
+        // A line can need many scanners. Limit what we carry into the next line
+        // so searches already made on the active line stay reusable.
+        let prefixes = scratch.prefixes.get_mut();
+        prefixes.clear();
+        prefixes.shrink_to(MAX_LINE_SCANNER_CACHES);
+        let caches = scratch.caches.get_mut();
+        if caches.len() > MAX_LINE_SCANNER_CACHES {
+            *caches = HashMap::new();
+        }
         let mut tokens = LineTokens {
-            tokens: Vec::new(),
+            tokens: &mut scratch.tokens,
             last_end: 0,
             with_scopes,
         };
         let ctx = Ctx {
             grammar: self,
             theme,
-            line_id,
+            line_id: scratch.line_id,
+            line_length: text.len(),
             deadline: time_limit.and_then(|d| Instant::now().checked_add(d)),
             interrupted: Cell::new(false),
-            caches: RefCell::new(HashMap::new()),
+            caches: &scratch.caches,
+            prefixes: &scratch.prefixes,
         };
-        let state = ctx.tokenize_string(&text, is_first_line, 0, state, &mut tokens, true);
-        LineResult {
-            tokens: tokens.finish(&state, text.len()),
-            state,
-        }
+        let state = ctx.tokenize_string(text, is_first_line, 0, state, &mut tokens, true);
+        tokens.finish(&state, text.len());
+        state
     }
 }
 
 struct Ctx<'a> {
     grammar: &'a Grammar,
     theme: &'a TextMateTheme,
-    line_id: u64,
+    line_id: usize,
+    line_length: usize,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
-    caches: RefCell<HashMap<(usize, usize), LineScannerCache>>,
+    caches: &'a RefCell<HashMap<(usize, usize), LineScannerCache>>,
+    prefixes: &'a RefCell<HashMap<(usize, usize), LineScannerCache>>,
 }
+
+const MAX_LINE_SCANNER_CACHES: usize = 64;
 
 struct LineScannerCache {
     // Keep the scanner alive so eviction cannot recycle its cache key.
@@ -650,8 +659,15 @@ impl Ctx<'_> {
         if self.should_stop() {
             return None;
         }
-        let key = (Arc::as_ptr(scanner) as usize, text.len());
-        let mut caches = self.caches.borrow_mut();
+        // Reuse buffers for full lines of different lengths. Captures can be
+        // retokenized against a shorter prefix and need a separate cache key.
+        let (caches, prefix) = if text.len() == self.line_length {
+            (self.caches, 0)
+        } else {
+            (self.prefixes, text.len())
+        };
+        let key = (Arc::as_ptr(scanner) as usize, prefix);
+        let mut caches = caches.borrow_mut();
         let cache = caches.entry(key).or_insert_with(|| LineScannerCache {
             _scanner: scanner.clone(),
             searches: ScanCache::default(),
@@ -660,6 +676,7 @@ impl Ctx<'_> {
             text,
             start,
             &mut cache.searches,
+            self.line_id,
             self.deadline,
         ) {
             Ok(result) => result,
@@ -684,10 +701,10 @@ impl Ctx<'_> {
         line: &str,
         mut is_first_line: bool,
         mut line_pos: usize,
-        mut stack: Arc<StateStack>,
+        mut stack: Rc<StateStack>,
         tokens: &mut LineTokens,
         check_while_conditions: bool,
-    ) -> Arc<StateStack> {
+    ) -> Rc<StateStack> {
         let line_length = line.len();
         let mut anchor_position: i64 = -1;
         if check_while_conditions && !self.should_stop() {
@@ -719,7 +736,8 @@ impl Ctx<'_> {
             if r.rule_id == END_RULE_ID {
                 let popped_rule = self.grammar.rule(stack.rule_id);
                 tokens.produce(&stack, c0.start);
-                stack = stack.with_content_name_scopes_list(stack.name_scopes_list.clone());
+                let name_scopes_list = stack.name_scopes_list.clone();
+                stack = stack.with_content_name_scopes_list(name_scopes_list);
                 if let RuleKind::BeginEnd { end_captures, .. } = &popped_rule.kind {
                     self.handle_captures(
                         line,
@@ -861,20 +879,20 @@ impl Ctx<'_> {
         line: &str,
         mut is_first_line: bool,
         mut line_pos: usize,
-        mut stack: Arc<StateStack>,
+        mut stack: Rc<StateStack>,
         tokens: &mut LineTokens,
-    ) -> (Arc<StateStack>, usize, i64, bool) {
+    ) -> (Rc<StateStack>, usize, i64, bool) {
         let mut anchor_position: i64 = if stack.begin_rule_captured_eol { 0 } else { -1 };
-        let mut while_rules: Vec<Arc<StateStack>> = Vec::new();
-        let mut node = Some(stack.clone());
+        let mut while_rules: Vec<Rc<StateStack>> = Vec::new();
+        let mut node = Some(&stack);
         while let Some(n) = node {
             if matches!(
                 self.grammar.rule(n.rule_id).kind,
                 RuleKind::BeginWhile { .. }
             ) {
-                while_rules.push(n.clone());
+                while_rules.push(Rc::clone(n));
             }
-            node = n.pop();
+            node = n.parent.as_ref();
         }
         while let Some(frame) = while_rules.pop() {
             if self.should_stop() {
@@ -933,7 +951,7 @@ impl Ctx<'_> {
         line: &str,
         is_first_line: bool,
         line_pos: usize,
-        stack: &Arc<StateStack>,
+        stack: &Rc<StateStack>,
         anchor_position: i64,
     ) -> Option<MatchResult> {
         let allow_g = line_pos as i64 == anchor_position;
@@ -1025,7 +1043,7 @@ impl Ctx<'_> {
         &self,
         line: &str,
         is_first_line: bool,
-        stack: &Arc<StateStack>,
+        stack: &Rc<StateStack>,
         tokens: &mut LineTokens,
         captures: &[(usize, RuleId)],
         capture_indices: &[CaptureIndex],
@@ -1036,7 +1054,7 @@ impl Ctx<'_> {
         let Some(first) = capture_indices.first() else {
             return;
         };
-        let mut local_stack: Vec<(Arc<AttributedScopeStack>, usize)> = Vec::new();
+        let mut local_stack: Vec<(Rc<AttributedScopeStack>, usize)> = Vec::new();
         let max_end = first.end;
         for &(group, capture_rule_id) in captures {
             if self.should_stop() {
@@ -1120,6 +1138,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scanner_cache_retains_all_searches_until_the_next_line() {
+        let injections: serde_json::Map<String, serde_json::Value> = (0..MAX_LINE_SCANNER_CACHES)
+            .map(|i| {
+                (
+                    format!("source.example - unused.{i}"),
+                    serde_json::json!({ "match": "z" }),
+                )
+            })
+            .collect();
+        let registration = serde_json::json!({
+            "name": "example",
+            "scopeName": "source.example",
+            "patterns": [{ "match": "x" }],
+            "injections": injections,
+        });
+        let mut highlighter = crate::Highlighter::new();
+        highlighter
+            .load_language_json(&registration.to_string())
+            .unwrap();
+        highlighter.load_theme_json(r#"{"name":"test"}"#).unwrap();
+        let grammar = highlighter.grammar("example").unwrap();
+        let theme = &highlighter.theme("test").unwrap().textmate;
+        let mut scratch = LineScratch::default();
+
+        let state = grammar.tokenize_line(theme, "x x", None, None, false, &mut scratch);
+        assert_eq!(scratch.caches.get_mut().len(), MAX_LINE_SCANNER_CACHES + 1);
+
+        // A zero deadline leaves the cache untouched by searches on the next line.
+        grammar.tokenize_line(
+            theme,
+            "x",
+            Some(&state),
+            Some(std::time::Duration::ZERO),
+            false,
+            &mut scratch,
+        );
+        assert_eq!(scratch.caches.get_mut().capacity(), 0);
+    }
+
+    #[test]
     fn dynamic_end_scanners_stay_bounded_across_documents() {
         use crate::{HighlightOptions, Highlighter};
 
@@ -1147,7 +1205,7 @@ mod tests {
             assert_eq!(result.tokens[1][0].color.as_deref(), Some("#FF0000"));
             assert_eq!(result.tokens[3][0].content, "echo done");
             assert_ne!(result.tokens[3][0].color.as_deref(), Some("#FF0000"));
-            assert!(grammar.scanners.lock().unwrap().dynamic.len() <= MAX_DYNAMIC_SCANNERS);
+            assert!(grammar.dynamic_scanners.lock().unwrap().len() <= MAX_DYNAMIC_SCANNERS);
         }
     }
 

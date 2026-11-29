@@ -1,5 +1,7 @@
 //! Compiled rules, ported from `rule.ts` of vscode-textmate.
 
+use std::borrow::Cow;
+
 use crate::regex::CaptureIndex;
 
 /// Identifier of a compiled rule inside a grammar.
@@ -72,22 +74,22 @@ impl Rule {
         &self,
         line: Option<&str>,
         captures: Option<&[CaptureIndex]>,
-    ) -> Option<String> {
+    ) -> Option<Cow<'_, str>> {
         match (&self.name, line, captures) {
             (Some(name), Some(line), Some(captures)) if self.name_is_capturing => {
-                Some(replace_captures(name, line, captures))
+                Some(Cow::Owned(replace_captures(name, line, captures)))
             }
-            (name, _, _) => name.clone(),
+            (name, _, _) => name.as_deref().map(Cow::Borrowed),
         }
     }
 
     /// The content scope name, with `$1` style references replaced.
-    pub fn get_content_name(&self, line: &str, captures: &[CaptureIndex]) -> Option<String> {
+    pub fn get_content_name(&self, line: &str, captures: &[CaptureIndex]) -> Option<Cow<'_, str>> {
         match &self.content_name {
             Some(name) if self.content_name_is_capturing => {
-                Some(replace_captures(name, line, captures))
+                Some(Cow::Owned(replace_captures(name, line, captures)))
             }
-            name => name.clone(),
+            name => name.as_deref().map(Cow::Borrowed),
         }
     }
 
@@ -142,9 +144,8 @@ fn parse_capture_ref(source: &str, i: usize) -> Option<(usize, usize, Option<&'s
         }
         let group = source[i + 2..i + 2 + n].parse().ok()?;
         let rest = &source[i + 2 + n..];
-        for command in ["downcase", "upcase"] {
-            let pattern = format!(":/{command}}}");
-            if rest.starts_with(&pattern) {
+        for (pattern, command) in [(":/downcase}", "downcase"), (":/upcase}", "upcase")] {
+            if rest.starts_with(pattern) {
                 return Some((i + 2 + n + pattern.len(), group, Some(command)));
             }
         }
