@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use crate::error::{Error, Result};
 use crate::grammar::{self, raw::RawGrammar, Grammar, GrammarLookup};
 use crate::language::Language;
-use crate::options::HighlightOptions;
+use crate::options::{HighlightOptions, MergeWhitespaces};
 use crate::theme::Theme;
 use crate::tokens::{self, TokensResult};
 
@@ -48,7 +48,10 @@ impl Highlighter {
         Self::default()
     }
 
-    /// Loads a language.
+    /// Loads a language by registration name.
+    ///
+    /// Grammars that include a scope use the most recently loaded registration
+    /// for that scope.
     pub fn load_language(&mut self, language: Language) {
         let language = Arc::new(language);
         for alias in &language.aliases {
@@ -141,27 +144,32 @@ impl Highlighter {
 
     /// The compiled grammar of a language.
     pub(crate) fn grammar(&self, lang: &str) -> Result<Arc<Grammar>> {
+        let name = self.resolve_alias(lang);
         let language = self
             .languages
-            .get(&self.resolve_alias(lang))
+            .get(&name)
             .ok_or_else(|| Error::UnknownLanguage(lang.to_string()))?;
         let mut grammars = self.grammars.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(g) = grammars.get(&language.scope_name) {
+        if let Some(g) = grammars.get(&name) {
             return Ok(g.clone());
         }
         let g = Arc::new(grammar::build(language.grammar.clone(), self));
-        grammars.insert(language.scope_name.clone(), g.clone());
+        grammars.insert(name, g.clone());
         Ok(g)
     }
 
     /// Tokenizes `code` and resolves token colors with the selected theme(s).
     pub fn code_to_tokens(&self, code: &str, options: &HighlightOptions) -> Result<TokensResult> {
-        tokens::code_to_tokens(self, code, options)
+        tokens::code_to_tokens(self, code, options, options.merge_whitespaces)
     }
 
     /// Highlights `code` to HTML, like Shiki's `codeToHtml`.
     pub fn code_to_html(&self, code: &str, options: &HighlightOptions) -> Result<String> {
-        let result = self.code_to_tokens(code, options)?;
+        let merge_whitespaces = match options.merge_whitespaces {
+            MergeWhitespaces::Auto => MergeWhitespaces::Merge,
+            mode => mode,
+        };
+        let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
         Ok(crate::html::tokens_to_html(&result, options))
     }
 }

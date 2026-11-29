@@ -17,6 +17,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Check crate archive contents
+        run: |
+          files="$(cargo package --list --locked)"
+          grep -Fx 'src/lib.rs' <<< "$files"
+          if grep '^tests/' <<< "$files"; then
+            exit 1
+          fi
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo doc --no-deps

@@ -1,8 +1,11 @@
 //! Language registrations (a TextMate grammar plus Shiki metadata).
 
+use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde_json::{value::RawValue, Map, Value};
 
 use crate::error::{Error, Result};
 use crate::grammar::raw::RawGrammar;
@@ -34,7 +37,7 @@ impl Language {
     pub fn from_json(json: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(json)?;
         match value {
-            Value::Object(obj) => Self::from_object(&obj),
+            Value::Object(obj) => Self::from_object_with_source(&obj, Some(json)),
             _ => Err(invalid("a language must be a JSON object")),
         }
     }
@@ -43,11 +46,12 @@ impl Language {
     pub fn many_from_json(json: &str) -> Result<Vec<Self>> {
         let value: Value = serde_json::from_str(json)?;
         match value {
-            Value::Object(obj) => Ok(vec![Self::from_object(&obj)?]),
+            Value::Object(obj) => Ok(vec![Self::from_object_with_source(&obj, Some(json))?]),
             Value::Array(items) => items
                 .iter()
-                .map(|item| match item {
-                    Value::Object(obj) => Self::from_object(obj),
+                .zip(serde_json::from_str::<Vec<&RawValue>>(json)?)
+                .map(|(item, source)| match item {
+                    Value::Object(obj) => Self::from_object_with_source(obj, Some(source.get())),
                     _ => Err(invalid("a language must be a JSON object")),
                 })
                 .collect(),
@@ -57,9 +61,24 @@ impl Language {
         }
     }
 
-    /// Parses a language registration from a JSON object.
+    /// Parses a language registration from a JSON object. Injection selectors
+    /// follow the map's iteration order. Use [`Self::from_json`] to preserve
+    /// their order in the original JSON text.
     pub fn from_object(obj: &Map<String, Value>) -> Result<Self> {
-        let grammar = RawGrammar::from_json(obj).map_err(|m| invalid(&m))?;
+        Self::from_object_with_source(obj, None)
+    }
+
+    fn from_object_with_source(obj: &Map<String, Value>, source: Option<&str>) -> Result<Self> {
+        let mut grammar = RawGrammar::from_json(obj).map_err(|m| invalid(&m))?;
+        if let Some(source) = source.filter(|_| grammar.injections.len() > 1) {
+            // Value validates the document but can discard object key order.
+            let fields: HashMap<String, &RawValue> = serde_json::from_str(source)?;
+            let order = serde_json::Deserializer::from_str(fields["injections"].get())
+                .deserialize_map(SelectorOrder)?;
+            grammar
+                .injections
+                .sort_by_key(|(selector, _)| order[selector]);
+        }
         let name = obj
             .get("name")
             .and_then(Value::as_str)
@@ -84,6 +103,28 @@ impl Language {
             inject_to: strings(obj.get("injectTo")),
             grammar: Arc::new(grammar),
         })
+    }
+}
+
+struct SelectorOrder;
+
+impl<'de> Visitor<'de> for SelectorOrder {
+    type Value = HashMap<String, usize>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an object mapping injection selectors to rules")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> std::result::Result<Self::Value, A::Error> {
+        let mut order = HashMap::new();
+        while let Some((selector, IgnoredAny)) = map.next_entry()? {
+            let position = order.len();
+            order.entry(selector).or_insert(position);
+        }
+        Ok(order)
     }
 }
 

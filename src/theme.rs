@@ -3,8 +3,8 @@
 //! The scope matching is a port of `theme.ts` from vscode-textmate. The
 //! normalization follows `normalizeTheme` from Shiki.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -159,44 +159,44 @@ impl Theme {
                 .iter()
                 .find(|s| s.name.as_deref().is_none_or(str::is_empty) && scope_is_falsy(&s.scope));
             let global_style = global.and_then(|g| g.settings.as_ref());
-            let mut new_fg = global_style
+            fg = global_style
                 .and_then(|s| s.foreground.clone())
-                .filter(|s| !s.is_empty());
-            let mut new_bg = global_style
+                .filter(|s| !s.is_empty())
+                .or(fg)
+                .or_else(|| {
+                    colors
+                        .get("editor.foreground")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                });
+            bg = global_style
                 .and_then(|s| s.background.clone())
-                .filter(|s| !s.is_empty());
-            if new_fg.is_none() {
-                new_fg = colors
-                    .get("editor.foreground")
-                    .filter(|s| !s.is_empty())
-                    .cloned();
-            }
-            if new_bg.is_none() {
-                new_bg = colors
-                    .get("editor.background")
-                    .filter(|s| !s.is_empty())
-                    .cloned();
-            }
-            let light = kind == "light";
-            fg = Some(new_fg.unwrap_or_else(|| {
-                if light {
-                    VSCODE_FALLBACK_EDITOR_FG_LIGHT
-                } else {
-                    VSCODE_FALLBACK_EDITOR_FG_DARK
-                }
-                .to_string()
-            }));
-            bg = Some(new_bg.unwrap_or_else(|| {
-                if light {
-                    VSCODE_FALLBACK_EDITOR_BG_LIGHT
-                } else {
-                    VSCODE_FALLBACK_EDITOR_BG_DARK
-                }
-                .to_string()
-            }));
+                .filter(|s| !s.is_empty())
+                .or(bg)
+                .or_else(|| {
+                    colors
+                        .get("editor.background")
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                });
         }
-        let fg = fg.unwrap_or_default();
-        let bg = bg.unwrap_or_default();
+        let light = kind == "light";
+        let fg = fg.unwrap_or_else(|| {
+            if light {
+                VSCODE_FALLBACK_EDITOR_FG_LIGHT
+            } else {
+                VSCODE_FALLBACK_EDITOR_FG_DARK
+            }
+            .to_string()
+        });
+        let bg = bg.unwrap_or_else(|| {
+            if light {
+                VSCODE_FALLBACK_EDITOR_BG_LIGHT
+            } else {
+                VSCODE_FALLBACK_EDITOR_BG_DARK
+            }
+            .to_string()
+        });
         let first_is_global = settings
             .first()
             .is_some_and(|s| s.settings.is_some() && scope_is_falsy(&s.scope));
@@ -215,21 +215,33 @@ impl Theme {
             );
         }
 
-        // Colors that are not hex (like CSS variables) are replaced by
-        // placeholders, and restored through `color_replacements`.
+        let setting_colors = settings
+            .iter()
+            .filter_map(|setting| setting.settings.as_ref())
+            .flat_map(|style| [&style.foreground, &style.background])
+            .flatten();
+        let reserved_colors: HashSet<String> = setting_colors
+            .chain(colors.values())
+            .chain([&fg, &bg])
+            .chain(color_replacements.keys())
+            .filter(|color| is_valid_hex_color(color) && color.len() == 9)
+            .map(|color| color.to_ascii_lowercase())
+            .collect();
+
+        // TextMate requires hex colors even when a theme uses CSS variables.
         let mut count = 0u32;
-        let mut map: HashMap<String, String> = HashMap::new();
-        let mut placeholder = |value: &str, replacements: &HashMap<String, String>| -> String {
-            if let Some(hex) = map.get(value) {
+        let mut placeholders: HashMap<String, String> = HashMap::new();
+        let mut placeholder = |value: &str| -> String {
+            if let Some(hex) = placeholders.get(value) {
                 return hex.clone();
             }
             loop {
                 count += 1;
                 let hex = format!("#{count:08x}");
-                if replacements.contains_key(&format!("#{hex}")) {
+                if reserved_colors.contains(&hex) {
                     continue;
                 }
-                map.insert(value.to_string(), hex.clone());
+                placeholders.insert(value.to_string(), hex.clone());
                 return hex;
             }
         };
@@ -243,7 +255,7 @@ impl Theme {
                     .filter(|c| !c.is_empty() && !c.starts_with('#'))
                 {
                     let value = value.clone();
-                    let hex = placeholder(&value, &color_replacements);
+                    let hex = placeholder(&value);
                     color_replacements.insert(hex.clone(), value);
                     *color = Some(hex);
                 }
@@ -258,14 +270,14 @@ impl Theme {
             {
                 let value = colors[&key].clone();
                 if !value.starts_with('#') {
-                    let hex = placeholder(&value, &color_replacements);
+                    let hex = placeholder(&value);
                     color_replacements.insert(hex.clone(), value);
                     colors.insert(key, hex);
                 }
             }
         }
 
-        let textmate = TextMateTheme::new(&settings);
+        let textmate = TextMateTheme::new(&settings, placeholders);
         Self {
             name,
             display_name,
@@ -277,6 +289,23 @@ impl Theme {
             color_replacements,
             textmate,
         }
+    }
+
+    pub(crate) fn token_color<'a>(
+        &'a self,
+        id: u32,
+        extra: &'a HashMap<String, String>,
+    ) -> Option<&'a str> {
+        let color = self.textmate.color_map.get(id as usize)?;
+        if self.textmate.placeholder_ids.contains(&id) {
+            // Only the theme owns the generated keys for non-hex colors.
+            return Some(
+                self.color_replacements
+                    .get(&color.to_ascii_lowercase())
+                    .map_or(color.as_str(), String::as_str),
+            );
+        }
+        Some(self.replace_color(color, extra))
     }
 
     /// Applies `color_replacements` to a color.
@@ -416,6 +445,7 @@ struct TrieElement {
     main_rule: TrieRule,
     rules_with_parent_scopes: Vec<TrieRule>,
     children: HashMap<String, TrieElement>,
+    candidates: OnceLock<Vec<TrieRule>>,
 }
 
 impl TrieElement {
@@ -424,20 +454,23 @@ impl TrieElement {
             main_rule,
             rules_with_parent_scopes,
             children: HashMap::new(),
+            candidates: OnceLock::new(),
         }
     }
 
-    fn match_scope(&self, scope: &str) -> Vec<TrieRule> {
+    fn match_scope(&self, scope: &str) -> &[TrieRule] {
         if !scope.is_empty() {
             let (head, tail) = scope.split_once('.').unwrap_or((scope, ""));
             if let Some(child) = self.children.get(head) {
                 return child.match_scope(tail);
             }
         }
-        let mut rules = self.rules_with_parent_scopes.clone();
-        rules.push(self.main_rule.clone());
-        rules.sort_by(cmp_by_specificity);
-        rules
+        self.candidates.get_or_init(|| {
+            let mut rules = self.rules_with_parent_scopes.clone();
+            rules.push(self.main_rule.clone());
+            rules.sort_by(cmp_by_specificity);
+            rules
+        })
     }
 
     fn insert(
@@ -575,9 +608,9 @@ impl ScopeStack {
 #[derive(Debug)]
 pub(crate) struct TextMateTheme {
     color_map: Vec<String>,
+    placeholder_ids: HashSet<u32>,
     defaults: StyleAttributes,
     root: TrieElement,
-    cache: Mutex<HashMap<String, Arc<[TrieRule]>>>,
 }
 
 struct ParsedRule {
@@ -590,7 +623,7 @@ struct ParsedRule {
 }
 
 impl TextMateTheme {
-    fn new(settings: &[ThemeSetting]) -> Self {
+    fn new(settings: &[ThemeSetting], placeholders: HashMap<String, String>) -> Self {
         let mut rules = parse_theme(settings);
         rules.sort_by(|a, b| {
             a.scope
@@ -643,17 +676,21 @@ impl TextMateTheme {
                 bg,
             );
         }
+        let placeholder_ids = placeholders
+            .into_values()
+            .filter_map(|color| {
+                color_map
+                    .color_to_id
+                    .get(&color.to_ascii_uppercase())
+                    .copied()
+            })
+            .collect();
         Self {
             color_map: color_map.id_to_color,
+            placeholder_ids,
             defaults,
             root,
-            cache: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Colors by id. Id 0 is unused.
-    pub fn color_map(&self) -> &[String] {
-        &self.color_map
     }
 
     pub fn defaults(&self) -> StyleAttributes {
@@ -662,17 +699,7 @@ impl TextMateTheme {
 
     /// Resolves the style of the innermost scope of `path`.
     pub fn match_path(&self, path: &ScopeStack) -> Option<StyleAttributes> {
-        let rules = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            match cache.get(&path.scope_name) {
-                Some(rules) => rules.clone(),
-                None => {
-                    let rules: Arc<[TrieRule]> = self.root.match_scope(&path.scope_name).into();
-                    cache.insert(path.scope_name.clone(), rules.clone());
-                    rules
-                }
-            }
-        };
+        let rules = self.root.match_scope(&path.scope_name);
         let rule = rules
             .iter()
             .find(|r| scope_path_matches_parent_scopes(path.parent.as_deref(), &r.parent_scopes))?;
@@ -849,6 +876,86 @@ mod tests {
     }
 
     #[test]
+    fn distinct_scope_names_share_the_candidates_of_their_theme_rule() {
+        let theme = Theme::from_json(
+            r##"{"name":"t","tokenColors":[{"scope":"string","settings":{"foreground":"#aa0000"}}]}"##,
+        )
+        .unwrap();
+
+        let first = theme.textmate.root.match_scope("string.first");
+        let second = theme.textmate.root.match_scope("string.second");
+        assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
+    }
+
+    #[test]
+    fn normalizes_explicit_and_fallback_theme_colors() {
+        let editor_fallback = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "colors":{"editor.foreground":"#222222","editor.background":"#333333"}
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(editor_fallback.fg, "#111111");
+        assert_eq!(editor_fallback.bg, "#333333");
+
+        let light_fallback =
+            Theme::from_json(r##"{"name":"t","type":"light","bg":"#222222"}"##).unwrap();
+        assert_eq!(light_fallback.fg, "#333333");
+        assert_eq!(light_fallback.bg, "#222222");
+
+        let global_fallback = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "colors":{"editor.background":"#333333"},
+                "settings":[{"settings":{"foreground":"#444444"}}]
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(global_fallback.fg, "#444444");
+        assert_eq!(global_fallback.bg, "#333333");
+
+        let explicit = Theme::from_json(
+            r##"{
+                "name":"t",
+                "fg":"#111111",
+                "bg":"#222222",
+                "settings":[{"settings":{"foreground":"#444444","background":"#555555"}}]
+            }"##,
+        )
+        .unwrap();
+        assert_eq!(explicit.fg, "#111111");
+        assert_eq!(explicit.bg, "#222222");
+    }
+
+    #[test]
+    fn placeholder_colors_reserve_theme_replacement_keys_case_insensitively() {
+        let color_replacements: Map<String, Value> = (2..=10)
+            .map(|number| (format!("#{number:08X}"), Value::from("replacement")))
+            .collect();
+        let raw = serde_json::json!({
+            "name": "t",
+            "fg": "var(--fg)",
+            "bg": "#ffffff",
+            "colorReplacements": color_replacements,
+            "tokenColors": [{"scope": "keyword", "settings": {"foreground": "#00000001"}}]
+        });
+        let theme = Theme::from_object(raw.as_object().unwrap()).unwrap();
+        assert_eq!(
+            theme.settings[0]
+                .settings
+                .as_ref()
+                .unwrap()
+                .foreground
+                .as_deref(),
+            Some("#0000000b")
+        );
+        assert_eq!(theme.color_replacements["#0000000A"], "replacement");
+    }
+
+    #[test]
     fn matches_most_specific_rule() {
         let theme = Theme::from_json(
             r##"{"name":"t","type":"dark","colors":{"editor.foreground":"#111111","editor.background":"#000000"},
@@ -865,7 +972,7 @@ mod tests {
         let tm = &theme.textmate;
         let color = |p: &[&str]| {
             tm.match_path(&path(p))
-                .map(|s| tm.color_map()[s.foreground_id as usize].clone())
+                .map(|s| tm.color_map[s.foreground_id as usize].clone())
         };
         assert_eq!(
             color(&["source.rust", "string.quoted.double"]).as_deref(),

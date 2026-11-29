@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::matcher::{create_matchers, Matcher};
 use super::raw::{RawCaptures, RawGrammar, RawIdx};
-use super::rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
+use super::rule::{CaptureRules, RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
 /// Looks up raw grammars by scope name.
 pub(crate) trait GrammarLookup {
@@ -289,15 +289,11 @@ impl Compiler<'_> {
         inst: InstId,
         captures: Option<&RawCaptures>,
         repo: &Repo,
-    ) -> Vec<Option<RuleId>> {
+    ) -> CaptureRules {
         let Some(captures) = captures else {
             return Vec::new();
         };
-        let max = captures.iter().map(|(n, _)| *n).max().unwrap_or(0);
-        if captures.is_empty() {
-            return Vec::new();
-        }
-        let mut out = vec![None; max + 1];
+        let mut out = CaptureRules::with_capacity(captures.len());
         let raw = self.instances[inst].raw.clone();
         for &(number, idx) in captures {
             let desc = &raw.rules[idx];
@@ -312,7 +308,11 @@ impl Compiler<'_> {
                 desc.content_name.clone(),
                 RuleKind::Capture { retokenize_with },
             ));
-            out[number] = Some(id);
+            let entry = (number, id);
+            match out.last_mut() {
+                Some(previous) if previous.0 == number => *previous = entry,
+                _ => out.push(entry),
+            }
         }
         out
     }

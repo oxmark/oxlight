@@ -44,12 +44,15 @@ pub enum ColorsRendering {
 /// How whitespace-only tokens are merged (Shiki's `mergeWhitespaces`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeWhitespaces {
-    /// Merge whitespace tokens into the next token (default).
+    /// Merge whitespace tokens into the next token.
     Merge,
     /// Keep tokens as produced by the grammar.
     Keep,
     /// Split leading and trailing whitespace into separate tokens.
     Never,
+    /// Keep grammar tokens in [`crate::Highlighter::code_to_tokens`] and merge whitespace
+    /// in [`crate::Highlighter::code_to_html`]. This is the constructor default.
+    Auto,
 }
 
 /// Options shared by tokenization and HTML rendering.
@@ -63,7 +66,9 @@ pub struct HighlightOptions {
     pub color_replacements: HashMap<String, String>,
     /// Lines at least this long (in UTF-16 code units, like Shiki) are not tokenized. 0 disables the limit.
     pub tokenize_max_line_length: usize,
-    /// Time limit for tokenizing one line. `None` disables the limit. Shiki's default is 500 ms.
+    /// Best-effort time limit for tokenizing one line. The tokenizer checks it
+    /// between regex searches and cannot interrupt a search already in progress.
+    /// `None` disables the limit. The default is 500 ms.
     pub tokenize_time_limit: Option<Duration>,
     /// Whitespace merging, see [`MergeWhitespaces`].
     pub merge_whitespaces: MergeWhitespaces,
@@ -115,7 +120,7 @@ impl HighlightOptions {
             color_replacements: HashMap::new(),
             tokenize_max_line_length: 0,
             tokenize_time_limit: Some(Duration::from_millis(500)),
-            merge_whitespaces: MergeWhitespaces::Merge,
+            merge_whitespaces: MergeWhitespaces::Auto,
             merge_same_style_tokens: false,
             tabindex: Some("0".into()),
             root_style: true,

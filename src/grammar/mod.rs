@@ -16,7 +16,7 @@ use raw::RawGrammar;
 pub(crate) use rule::is_js_whitespace;
 use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::regex::{CaptureIndex, ScanCache, Scanner};
 use crate::theme::{ScopeStack, StyleAttributes, TextMateTheme, FONT_STYLE_NOT_SET};
@@ -91,7 +91,7 @@ fn standard_token_type(scope: &str) -> u8 {
             ("regex", 3),
             ("meta.embedded", 0),
         ] {
-            if scope[i..].starts_with(word) {
+            if bytes[i..].starts_with(word.as_bytes()) {
                 let end = i + word.len();
                 if end == bytes.len() || !is_word(bytes[end]) {
                     return kind;
@@ -385,21 +385,26 @@ struct CompiledScanner {
     rule_ids: Vec<RuleId>,
 }
 
+const MAX_DYNAMIC_SCANNERS: usize = 64;
+
+#[derive(Default)]
+struct ScannerCaches {
+    fixed: HashMap<ScannerKey, ScannerSet>,
+    dynamic: HashMap<ScannerKey, ScannerSet>,
+}
+
 /// A grammar compiled for one root scope, with all the grammars it includes.
 pub(crate) struct Grammar {
     rules: Vec<Rule>,
     root_id: RuleId,
     injections: Vec<Injection>,
-    scanners: Mutex<HashMap<ScannerKey, ScannerSet>>,
+    scanners: Mutex<ScannerCaches>,
 }
 
 /// Result of tokenizing one line.
 pub(crate) struct LineResult {
     pub tokens: Vec<RawToken>,
     pub state: Arc<StateStack>,
-    /// Whether the time limit stopped the tokenization of the line.
-    #[allow(dead_code)]
-    pub stopped_early: bool,
 }
 
 impl Grammar {
@@ -409,7 +414,7 @@ impl Grammar {
             rules: compiled.rules,
             root_id: compiled.root_id,
             injections: compiled.injections,
-            scanners: Mutex::new(HashMap::new()),
+            scanners: Mutex::default(),
         }
     }
 
@@ -452,6 +457,9 @@ impl Grammar {
                 }
             }
             ListKind::Patterns => {
+                if let RuleKind::Match { regex, .. } = &rule.kind {
+                    list.push(regex.clone());
+                }
                 if let Some((patterns, _)) = rule.patterns() {
                     let mut path = vec![id];
                     for &p in patterns {
@@ -498,7 +506,16 @@ impl Grammar {
             kind,
             end,
         };
-        let mut scanners = self.scanners.lock().unwrap_or_else(|e| e.into_inner());
+        let mut caches = self.scanners.lock().unwrap_or_else(|e| e.into_inner());
+        let scanners = if key.end.is_some() {
+            let dynamic = &mut caches.dynamic;
+            if dynamic.len() == MAX_DYNAMIC_SCANNERS && !dynamic.contains_key(&key) {
+                dynamic.clear();
+            }
+            dynamic
+        } else {
+            &mut caches.fixed
+        };
         let set = scanners.entry(key).or_insert_with_key(|key| {
             let list = self.build_list(id, kind, key.end.as_deref());
             ScannerSet {
@@ -589,15 +606,14 @@ impl Grammar {
             grammar: self,
             theme,
             line_id,
-            deadline: time_limit.map(|d| Instant::now() + d),
+            deadline: time_limit.and_then(|d| Instant::now().checked_add(d)),
+            interrupted: Cell::new(false),
             caches: RefCell::new(HashMap::new()),
         };
-        let (state, stopped_early) =
-            ctx.tokenize_string(&text, is_first_line, 0, state, &mut tokens, true, true);
+        let state = ctx.tokenize_string(&text, is_first_line, 0, state, &mut tokens, true);
         LineResult {
             tokens: tokens.finish(&state, text.len()),
             state,
-            stopped_early,
         }
     }
 }
@@ -607,22 +623,51 @@ struct Ctx<'a> {
     theme: &'a TextMateTheme,
     line_id: u64,
     deadline: Option<Instant>,
-    /// Search caches, by scanner and length of the searched text (the
-    /// searched texts of one line are all prefixes of that line).
-    caches: RefCell<HashMap<(usize, usize), ScanCache>>,
+    interrupted: Cell<bool>,
+    caches: RefCell<HashMap<(usize, usize), LineScannerCache>>,
+}
+
+struct LineScannerCache {
+    // Keep the scanner alive so eviction cannot recycle its cache key.
+    _scanner: Arc<CompiledScanner>,
+    searches: ScanCache,
 }
 
 impl Ctx<'_> {
+    fn should_stop(&self) -> bool {
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            self.interrupted.set(true);
+        }
+        self.interrupted.get()
+    }
+
     fn find(
         &self,
         scanner: &Arc<CompiledScanner>,
         text: &str,
         start: usize,
     ) -> Option<crate::regex::ScanMatch> {
+        if self.should_stop() {
+            return None;
+        }
         let key = (Arc::as_ptr(scanner) as usize, text.len());
         let mut caches = self.caches.borrow_mut();
-        let cache = caches.entry(key).or_default();
-        scanner.scanner.find_next_match_cached(text, start, cache)
+        let cache = caches.entry(key).or_insert_with(|| LineScannerCache {
+            _scanner: scanner.clone(),
+            searches: ScanCache::default(),
+        });
+        match scanner.scanner.find_next_match_cached(
+            text,
+            start,
+            &mut cache.searches,
+            self.deadline,
+        ) {
+            Ok(result) => result,
+            Err(_) => {
+                self.interrupted.set(true);
+                None
+            }
+        }
     }
 }
 
@@ -632,7 +677,7 @@ struct MatchResult {
 }
 
 impl Ctx<'_> {
-    /// Port of `_tokenizeString`. Returns the final stack and whether it stopped early.
+    /// Port of `_tokenizeString`. Returns the final stack.
     #[allow(clippy::too_many_arguments)]
     fn tokenize_string(
         &self,
@@ -642,11 +687,10 @@ impl Ctx<'_> {
         mut stack: Arc<StateStack>,
         tokens: &mut LineTokens,
         check_while_conditions: bool,
-        use_deadline: bool,
-    ) -> (Arc<StateStack>, bool) {
+    ) -> Arc<StateStack> {
         let line_length = line.len();
         let mut anchor_position: i64 = -1;
-        if check_while_conditions {
+        if check_while_conditions && !self.should_stop() {
             let r = self.check_while_conditions(line, is_first_line, line_pos, stack, tokens);
             stack = r.0;
             line_pos = r.1;
@@ -654,12 +698,9 @@ impl Ctx<'_> {
             is_first_line = r.3;
         }
         loop {
-            if use_deadline {
-                if let Some(deadline) = self.deadline {
-                    if Instant::now() > deadline {
-                        return (stack, true);
-                    }
-                }
+            if self.should_stop() {
+                tokens.produce(&stack, line_length);
+                return stack;
             }
             let Some(r) = self.match_rule_or_injections(
                 line,
@@ -669,7 +710,7 @@ impl Ctx<'_> {
                 anchor_position,
             ) else {
                 tokens.produce(&stack, line_length);
-                return (stack, false);
+                return stack;
             };
             let captures = r.captures;
             let has_advanced = captures.first().is_some_and(|c| c.end > line_pos);
@@ -694,7 +735,7 @@ impl Ctx<'_> {
                 let Some(parent) = stack.pop() else {
                     // Popping the root should never happen; stop safely.
                     tokens.produce(&stack, line_length);
-                    return (stack, false);
+                    return stack;
                 };
                 stack = parent;
                 anchor_position = popped.anchor_pos(self.line_id);
@@ -702,7 +743,7 @@ impl Ctx<'_> {
                     // Grammar pushed & popped a rule without advancing.
                     stack = popped;
                     tokens.produce(&stack, line_length);
-                    return (stack, false);
+                    return stack;
                 }
             } else {
                 let rule = self.grammar.rule(r.rule_id);
@@ -750,7 +791,7 @@ impl Ctx<'_> {
                             // Grammar pushed the same rule without advancing.
                             stack = stack.pop().unwrap_or(stack);
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                     RuleKind::BeginWhile {
@@ -779,7 +820,7 @@ impl Ctx<'_> {
                         if !has_advanced && before_push.has_same_rule_as(&stack, self.line_id) {
                             stack = stack.pop().unwrap_or(stack);
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                     _ => {
@@ -802,7 +843,7 @@ impl Ctx<'_> {
                             // Grammar is not advancing, nor is it pushing/popping.
                             stack = stack.safe_pop();
                             tokens.produce(&stack, line_length);
-                            return (stack, false);
+                            return stack;
                         }
                     }
                 }
@@ -836,6 +877,9 @@ impl Ctx<'_> {
             node = n.pop();
         }
         while let Some(frame) = while_rules.pop() {
+            if self.should_stop() {
+                break;
+            }
             let scanner = self.grammar.scanner(
                 frame.rule_id,
                 ListKind::While,
@@ -844,6 +888,9 @@ impl Ctx<'_> {
                 line_pos as i64 == anchor_position,
             );
             let found = self.find(&scanner, line, line_pos);
+            if self.interrupted.get() {
+                break;
+            }
             match found {
                 Some(m) => {
                     if scanner.rule_ids[m.index] != WHILE_RULE_ID {
@@ -901,12 +948,17 @@ impl Ctx<'_> {
             rule_id: scanner.rule_ids[m.index],
             captures: m.captures,
         });
+        if self.interrupted.get() {
+            return None;
+        }
         if self.grammar.injections.is_empty() {
             return match_result;
         }
-        let Some((injection, priority_match)) =
-            self.match_injections(line, is_first_line, line_pos, stack, allow_g)
-        else {
+        let injection = self.match_injections(line, is_first_line, line_pos, stack, allow_g);
+        if self.interrupted.get() {
+            return None;
+        }
+        let Some((injection, priority_match)) = injection else {
             return match_result;
         };
         let Some(match_result) = match_result else {
@@ -931,6 +983,9 @@ impl Ctx<'_> {
         let mut best: Option<(MatchResult, i32)> = None;
         let scopes = stack.content_name_scopes_list.scope_names();
         for injection in &self.grammar.injections {
+            if self.should_stop() {
+                return None;
+            }
             if !injection.matcher.matches(&scopes) {
                 continue;
             }
@@ -972,20 +1027,24 @@ impl Ctx<'_> {
         is_first_line: bool,
         stack: &Arc<StateStack>,
         tokens: &mut LineTokens,
-        captures: &[Option<RuleId>],
+        captures: &[(usize, RuleId)],
         capture_indices: &[CaptureIndex],
     ) {
         if captures.is_empty() {
             return;
         }
-        let len = captures.len().min(capture_indices.len());
+        let Some(first) = capture_indices.first() else {
+            return;
+        };
         let mut local_stack: Vec<(Arc<AttributedScopeStack>, usize)> = Vec::new();
-        let max_end = capture_indices[0].end;
-        for i in 0..len {
-            let Some(capture_rule_id) = captures[i] else {
-                continue;
+        let max_end = first.end;
+        for &(group, capture_rule_id) in captures {
+            if self.should_stop() {
+                break;
+            }
+            let Some(&capture) = capture_indices.get(group) else {
+                break;
             };
-            let capture = capture_indices[i];
             if capture.length == 0 {
                 continue;
             }
@@ -1033,7 +1092,6 @@ impl Ctx<'_> {
                     stack_clone,
                     tokens,
                     false,
-                    false,
                 );
                 continue;
             }
@@ -1060,6 +1118,71 @@ pub(crate) fn build(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Gramma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_end_scanners_stay_bounded_across_documents() {
+        use crate::{HighlightOptions, Highlighter};
+
+        let mut highlighter = Highlighter::new();
+        highlighter
+            .load_language_json(
+                r#"{"name":"example","scopeName":"source.example","patterns":[
+                    {"begin":"<<(\\w+)$","end":"^\\1$","name":"string"}
+                ]}"#,
+            )
+            .unwrap();
+        highlighter
+            .load_theme_json(
+                r##"{"name":"test","tokenColors":[
+                    {"scope":"string","settings":{"foreground":"#FF0000"}}
+                ]}"##,
+            )
+            .unwrap();
+        let options = HighlightOptions::new("example", "test");
+        let grammar = highlighter.grammar("example").unwrap();
+
+        for i in 0..MAX_DYNAMIC_SCANNERS + 2 {
+            let document = format!("cat <<LABEL_{i}\nhello\nLABEL_{i}\necho done");
+            let result = highlighter.code_to_tokens(&document, &options).unwrap();
+            assert_eq!(result.tokens[1][0].color.as_deref(), Some("#FF0000"));
+            assert_eq!(result.tokens[3][0].content, "echo done");
+            assert_ne!(result.tokens[3][0].color.as_deref(), Some("#FF0000"));
+            assert!(grammar.scanners.lock().unwrap().dynamic.len() <= MAX_DYNAMIC_SCANNERS);
+        }
+    }
+
+    #[test]
+    fn sparse_captures_store_only_declared_groups() {
+        use crate::{HighlightOptions, Highlighter};
+
+        let mut highlighter = Highlighter::new();
+        highlighter
+            .load_language_json(
+                r#"{"name":"example","scopeName":"source.example","patterns":[
+                    {"match":"(a)(b)","captures":{"2":{"name":"keyword"},"32":{"name":"unused"}}}
+                ]}"#,
+            )
+            .unwrap();
+        highlighter
+            .load_theme_json(
+                r##"{"name":"test","tokenColors":[
+                    {"scope":"keyword","settings":{"foreground":"#FF0000"}}
+                ]}"##,
+            )
+            .unwrap();
+
+        let grammar = highlighter.grammar("example").unwrap();
+        let (patterns, _) = grammar.rule(grammar.root_id).patterns().unwrap();
+        let RuleKind::Match { captures, .. } = &grammar.rule(patterns[0]).kind else {
+            panic!("expected a match rule");
+        };
+        assert_eq!(captures.len(), 2);
+
+        let options = HighlightOptions::new("example", "test");
+        let result = highlighter.code_to_tokens("ab", &options).unwrap();
+        assert_eq!(result.tokens[0][1].content, "b");
+        assert_eq!(result.tokens[0][1].color.as_deref(), Some("#FF0000"));
+    }
 
     #[test]
     fn token_types() {

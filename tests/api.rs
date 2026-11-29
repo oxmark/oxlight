@@ -91,13 +91,36 @@ fn tokens_have_byte_offsets_and_styles() {
 #[test]
 fn whitespace_merging_modes() {
     let h = rust_highlighter();
+    let code = "let x = 1";
     let mut options = HighlightOptions::new("rust", "github-dark");
-    let merged = h.code_to_tokens("let  x", &options).unwrap();
+    let token_contents = |options: &HighlightOptions| {
+        let result = h.code_to_tokens(code, options).unwrap();
+        result.tokens[0]
+            .iter()
+            .map(|token| token.content.clone())
+            .collect::<Vec<_>>()
+    };
+    let default_html = h.code_to_html(code, &options).unwrap();
+    let grammar_tokens = ["let", " x ", "=", " ", "1"];
+    assert_eq!(token_contents(&options), grammar_tokens);
+    assert!(default_html.contains(r##"<span style="color:#79B8FF"> 1</span>"##));
+
+    options.merge_whitespaces = MergeWhitespaces::Keep;
+    assert_eq!(token_contents(&options), grammar_tokens);
+    let kept_html = h.code_to_html(code, &options).unwrap();
+    assert!(kept_html.contains(r##"<span style="color:#79B8FF">1</span>"##));
+
+    options.merge_whitespaces = MergeWhitespaces::Merge;
+    assert_eq!(token_contents(&options), ["let", " x ", "=", " 1"]);
+    assert_eq!(h.code_to_html(code, &options).unwrap(), default_html);
+
     options.merge_whitespaces = MergeWhitespaces::Never;
-    let split = h.code_to_tokens("let  x", &options).unwrap();
-    assert!(merged.tokens[0].iter().any(|t| t.content == "  x"));
-    assert!(split.tokens[0].iter().any(|t| t.content == "  "));
-    assert!(split.tokens[0].iter().any(|t| t.content == "x"));
+    assert_eq!(
+        token_contents(&options),
+        ["let", " ", "x", " ", "=", " ", "1"]
+    );
+    let split_html = h.code_to_html(code, &options).unwrap();
+    assert!(split_html.contains(r##"<span style="color:#E1E4E8">x</span>"##));
 }
 
 #[test]
@@ -130,6 +153,52 @@ fn vscode_theme_with_non_hex_colors() {
 }
 
 #[test]
+fn non_hex_theme_colors_do_not_replace_real_hex_or_alias_runtime_keys() {
+    let mut h = rust_highlighter();
+    h.load_theme_json(
+        r##"{
+            "name":"placeholder",
+            "fg":"var(--fg)",
+            "bg":"#ffffff",
+            "colorReplacements":{"#00000002":"blue"},
+            "tokenColors":[
+                {"scope":"keyword","settings":{"foreground":"#00000001"}},
+                {"scope":"constant.numeric","settings":{"foreground":"#00000002"}}
+            ]
+        }"##,
+    )
+    .unwrap();
+    let code = "let x = 1";
+    let mut options = HighlightOptions::new("rust", "placeholder");
+    let result = h.code_to_tokens(code, &options).unwrap();
+    let color = |result: &oxlight::TokensResult, content: &str| {
+        result.tokens[0]
+            .iter()
+            .find(|token| token.content.trim() == content)
+            .unwrap()
+            .color
+            .clone()
+    };
+    assert_eq!(color(&result, "let").as_deref(), Some("#00000001"));
+    assert_eq!(color(&result, "x").as_deref(), Some("var(--fg)"));
+    assert_eq!(color(&result, "1").as_deref(), Some("blue"));
+
+    options
+        .color_replacements
+        .insert("#00000002".into(), "green".into());
+    options
+        .color_replacements
+        .insert("#00000003".into(), "red".into());
+    options
+        .color_replacements
+        .insert("var(--fg)".into(), "orange".into());
+    let result = h.code_to_tokens(code, &options).unwrap();
+    assert_eq!(result.fg, "orange");
+    assert_eq!(color(&result, "x").as_deref(), Some("var(--fg)"));
+    assert_eq!(color(&result, "1").as_deref(), Some("green"));
+}
+
+#[test]
 fn color_replacements_option() {
     let h = rust_highlighter();
     let mut options = HighlightOptions::new("rust", "github-dark");
@@ -157,5 +226,82 @@ fn highlighter_can_be_shared_between_threads() {
         .collect();
     for (i, handle) in handles.into_iter().enumerate() {
         assert!(handle.join().unwrap().contains(&format!("f{i}")));
+    }
+}
+
+#[test]
+fn multiple_themes_align_different_unicode_token_boundaries() {
+    let mut h = Highlighter::new();
+    h.load_language_json(
+        r#"{
+          "name": "sample",
+          "scopeName": "source.sample",
+          "patterns": [
+            { "match": "é", "name": "letter.accented" },
+            { "match": "🦀", "name": "symbol.crab" },
+            { "match": "x", "name": "letter.ascii" }
+          ]
+        }"#,
+    )
+    .unwrap();
+    h.load_theme_json(
+        r##"{
+          "name": "accented",
+          "colors": { "editor.foreground": "#aaaaaa" },
+          "tokenColors": [{ "scope": "letter.accented,symbol.crab", "settings": { "foreground": "#ff0000" } }]
+        }"##,
+    )
+    .unwrap();
+    h.load_theme_json(
+        r##"{
+          "name": "ascii",
+          "colors": { "editor.foreground": "#bbbbbb" },
+          "tokenColors": [{ "scope": "symbol.crab,letter.ascii", "settings": { "foreground": "#0000ff" } }]
+        }"##,
+    )
+    .unwrap();
+    h.load_theme_json(r##"{ "name": "flat", "colors": { "editor.foreground": "#cccccc" } }"##)
+        .unwrap();
+
+    let mut options = HighlightOptions::with_themes(
+        "sample",
+        [("light", "accented"), ("dark", "ascii"), ("flat", "flat")],
+    );
+    options.tokenize_time_limit = None;
+    let repetitions = 1_000;
+    let code = format!("{}\r\n\r\né🦀x", "é🦀x".repeat(repetitions));
+    let result = h.code_to_tokens(&code, &options).unwrap();
+    assert_eq!(result.tokens.len(), 3);
+    assert!(result.tokens[1].is_empty());
+
+    let expected = [
+        (
+            "é",
+            0,
+            "color:#FF0000;--shiki-dark:#BBBBBB;--shiki-flat:#CCCCCC",
+        ),
+        (
+            "🦀",
+            2,
+            "color:#FF0000;--shiki-dark:#0000FF;--shiki-flat:#CCCCCC",
+        ),
+        (
+            "x",
+            6,
+            "color:#AAAAAA;--shiki-dark:#0000FF;--shiki-flat:#CCCCCC",
+        ),
+    ];
+    for (line, start, repeats) in [
+        (&result.tokens[0], 0, repetitions),
+        (&result.tokens[2], 7 * repetitions + 4, 1),
+    ] {
+        assert_eq!(line.len(), 3 * repeats);
+        for (chunk, tokens) in line.chunks_exact(3).enumerate() {
+            for (token, (content, offset, style)) in tokens.iter().zip(expected) {
+                assert_eq!(token.content, content);
+                assert_eq!(token.offset, start + 7 * chunk + offset);
+                assert_eq!(token.style_string(), style);
+            }
+        }
     }
 }
