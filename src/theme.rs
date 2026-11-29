@@ -4,6 +4,7 @@
 //! normalization follows `normalizeTheme` from Shiki.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use serde_json::{Map, Value};
@@ -314,6 +315,9 @@ impl Theme {
         color: &'a str,
         extra: &'a HashMap<String, String>,
     ) -> &'a str {
+        if extra.is_empty() && self.color_replacements.is_empty() {
+            return color;
+        }
         let key = color.to_lowercase();
         extra
             .get(&key)
@@ -580,13 +584,13 @@ fn cmp_by_specificity(a: &TrieRule, b: &TrieRule) -> std::cmp::Ordering {
 /// A linked list of scope names, innermost last (port of `ScopeStack`).
 #[derive(Debug)]
 pub(crate) struct ScopeStack {
-    pub parent: Option<Arc<ScopeStack>>,
+    pub parent: Option<Rc<ScopeStack>>,
     pub scope_name: String,
 }
 
 impl ScopeStack {
-    pub fn push(self: &Arc<Self>, scope_name: &str) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn push(self: &Rc<Self>, scope_name: &str) -> Rc<Self> {
+        Rc::new(Self {
             parent: Some(self.clone()),
             scope_name: scope_name.to_string(),
         })
@@ -864,8 +868,8 @@ impl ColorMap {
 mod tests {
     use super::*;
 
-    fn path(scopes: &[&str]) -> Arc<ScopeStack> {
-        let mut p = Arc::new(ScopeStack {
+    fn path(scopes: &[&str]) -> Rc<ScopeStack> {
+        let mut p = Rc::new(ScopeStack {
             parent: None,
             scope_name: scopes[0].to_string(),
         });
