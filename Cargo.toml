@@ -15,7 +15,11 @@ name = "highlight"
 harness = false
 
 [dependencies]
+miniz_oxide = { version = "0.8", optional = true }
 onig = { version = "6.5", default-features = false }
 serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
+
+[features]
+bundled-grammars = ["dep:miniz_oxide", "serde/derive"]
