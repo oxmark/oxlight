@@ -51,6 +51,22 @@ Supply grammars and themes as JSON in the format of Shiki's registrations. Sourc
 A language that embeds others (for example PHP, which embeds HTML, CSS,
 JavaScript and SQL) needs those languages to be loaded too.
 
+Run the example CLI from the repository root using the checked-in fixtures.
+The `md` alias selects Markdown, and the JavaScript and Rust grammars highlight
+the sample's fenced code blocks.
+
+```sh
+cargo run --example highlight -- \
+  tests/fixtures/langs/markdown.json \
+  tests/fixtures/langs/javascript.json \
+  tests/fixtures/langs/rust.json \
+  tests/fixtures/themes/github-dark.json \
+  md tests/fixtures/samples/readme.markdown.txt
+```
+
+In Rust, load all three grammars with `load_language_json` on the same
+`Highlighter` and select the alias with `HighlightOptions::new("md", "github-dark")`.
+
 ### Embedding Shiki grammars in a binary
 
 Enable Oxlight's `bundled-grammars` Cargo feature. From an Oxlight source checkout,
