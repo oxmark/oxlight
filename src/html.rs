@@ -2,7 +2,7 @@
 //! of `hast-util-to-html`.
 
 use crate::options::HighlightOptions;
-use crate::tokens::BorrowedTokens;
+use crate::tokens::{BorrowedTokens, Token};
 
 /// Escapes text content: `&` and `<`, as hexadecimal references.
 pub(crate) fn escape_text(text: &str, out: &mut String) {
@@ -14,7 +14,7 @@ pub(crate) fn escape_text(text: &str, out: &mut String) {
 }
 
 /// Escapes a double quoted attribute value.
-fn escape_attribute(out: &mut String, text: &str) {
+pub(crate) fn escape_attribute(out: &mut String, text: &str) {
     escape(out, text, |byte| match byte {
         b'&' => Some("&#x26;"),
         b'"' => Some("&#x22;"),
@@ -47,6 +47,9 @@ fn attribute(out: &mut String, name: &str, value: &str) {
 
 /// Renders tokens to the `<pre class="shiki">` markup of Shiki.
 pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
+    if !options.transformers.is_empty() {
+        return crate::transformers::tokens_to_html(result, options);
+    }
     let mut out = String::with_capacity(
         result
             .tokens
@@ -58,20 +61,7 @@ pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOpt
     out.push_str("<pre class=\"shiki ");
     escape_attribute(&mut out, &result.theme_name);
     out.push('"');
-    if options.root_style {
-        if let Some(style) = &result.root_style {
-            attribute(&mut out, "style", style);
-        } else {
-            out.push_str(" style=\"background-color:");
-            escape_attribute(&mut out, &result.bg);
-            out.push_str(";color:");
-            escape_attribute(&mut out, &result.fg);
-            out.push('"');
-        }
-    }
-    if let Some(tabindex) = &options.tabindex {
-        attribute(&mut out, "tabindex", tabindex);
-    }
+    pre_attributes(&mut out, result, options);
     out.push_str("><code>");
     for (idx, line) in result.tokens.iter().enumerate() {
         if idx > 0 {
@@ -79,18 +69,45 @@ pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOpt
         }
         out.push_str("<span class=\"line\">");
         for token in line {
-            out.push_str("<span");
-            if token.has_style() {
-                out.push_str(" style=\"");
-                token.write_style(&mut out, escape_attribute);
-                out.push('"');
-            }
-            out.push('>');
-            escape_text(token.content, &mut out);
-            out.push_str("</span>");
+            write_token(&mut out, token, token.content);
         }
         out.push_str("</span>");
     }
     out.push_str("</code></pre>");
     out
+}
+
+/// One token: a `<span>` with its style, if any.
+pub(crate) fn write_token(out: &mut String, token: &Token<'_>, text: &str) {
+    out.push_str("<span");
+    if token.has_style() {
+        out.push_str(" style=\"");
+        token.write_style(out, escape_attribute);
+        out.push('"');
+    }
+    out.push('>');
+    escape_text(text, out);
+    out.push_str("</span>");
+}
+
+/// The `style` and `tabindex` attributes of `<pre>`.
+pub(crate) fn pre_attributes(
+    out: &mut String,
+    result: &BorrowedTokens<'_>,
+    options: &HighlightOptions,
+) {
+    if options.root_style {
+        if let Some(style) = &result.root_style {
+            attribute(out, "style", style);
+        } else {
+            out.push_str(" style=\"background-color:");
+            escape_attribute(out, &result.bg);
+            out.push_str(";color:");
+            escape_attribute(out, &result.fg);
+            out.push('"');
+        }
+    }
+    if let Some(tabindex) = &options.tabindex {
+        attribute(out, "tabindex", tabindex);
+    }
 }

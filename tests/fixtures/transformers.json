@@ -1,0 +1,277 @@
+[
+ {
+  "name": "ts-all",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> b</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 2</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 3</span></span>\n<span class=\"line focused\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> d</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 4</span></span>\n<span class=\"line highlighted error\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> e</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 5</span></span>\n<span class=\"line highlighted warning\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> f</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 6</span></span>\n<span class=\"line highlighted info\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> g</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 7</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> h</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 8</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(a) </span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(b)</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(c)</span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(d) </span><span style=\"color:#6A737D\">// keep this comment</span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(e) </span></span>\n<span class=\"line diff add focused\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(f) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(g) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(h) </span><span style=\"color:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  indented</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  more</span><span style=\"color:#E1E4E8\">()</span></span>\n</code></pre>"
+ },
+ {
+  "name": "ts-diff-only",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-diff\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> b</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 2</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">// [!code highlight]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 3</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> d</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 4</span><span style=\"color:#6A737D\"> // [!code focus]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> e</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 5</span><span style=\"color:#6A737D\"> // [!code error]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> f</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 6</span><span style=\"color:#6A737D\"> // [!code warning]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> g</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 7</span><span style=\"color:#6A737D\"> // [!code info]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> h</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 8</span><span style=\"color:#6A737D\"> // [!code hl]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(a) </span><span style=\"color:#6A737D\">// [!code highlight:3]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(b)</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(c)</span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(d) </span><span style=\"color:#6A737D\">// keep this comment</span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(e) </span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(f) </span><span style=\"color:#6A737D\">// [!code focus]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(g) </span><span style=\"color:#6A737D\">// [!CODE HIGHLIGHT]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(h) </span><span style=\"color:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">  // [!code focus:2]</span></span>\n<span class=\"line\"><span style=\"color:#B392F0\">  indented</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line\"><span style=\"color:#B392F0\">  more</span><span style=\"color:#E1E4E8\">()</span></span>\n</code></pre>"
+ },
+ {
+  "name": "ts-highlight-only",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-highlight"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#6A737D\"> // [!code ++]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> b</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 2</span><span style=\"color:#6A737D\"> // [!code --]</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 3</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> d</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 4</span><span style=\"color:#6A737D\"> // [!code focus]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> e</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 5</span><span style=\"color:#6A737D\"> // [!code error]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> f</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 6</span><span style=\"color:#6A737D\"> // [!code warning]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> g</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 7</span><span style=\"color:#6A737D\"> // [!code info]</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> h</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 8</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(a) </span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(b)</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(c)</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(d) </span><span style=\"color:#6A737D\">// keep this comment [!code ++]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(e) </span><span style=\"color:#6A737D\">/* [!code --] */</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(f) </span><span style=\"color:#6A737D\">// [!code ++] [!code focus]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(g) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(h) </span><span style=\"color:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">  // [!code focus:2]</span></span>\n<span class=\"line\"><span style=\"color:#B392F0\">  indented</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line\"><span style=\"color:#B392F0\">  more</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">// [!code ++]</span></span></code></pre>"
+ },
+ {
+  "name": "ts-focus-then-diff",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-focus",
+   "notation-diff"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-focused has-diff\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> b</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 2</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">// [!code highlight]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 3</span></span>\n<span class=\"line focused\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> d</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 4</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> e</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 5</span><span style=\"color:#6A737D\"> // [!code error]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> f</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 6</span><span style=\"color:#6A737D\"> // [!code warning]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> g</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 7</span><span style=\"color:#6A737D\"> // [!code info]</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> h</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 8</span><span style=\"color:#6A737D\"> // [!code hl]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(a) </span><span style=\"color:#6A737D\">// [!code highlight:3]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(b)</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(c)</span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(d) </span><span style=\"color:#6A737D\">// keep this comment</span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(e) </span></span>\n<span class=\"line focused diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(f) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(g) </span><span style=\"color:#6A737D\">// [!CODE HIGHLIGHT]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(h) </span><span style=\"color:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  indented</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  more</span><span style=\"color:#E1E4E8\">()</span></span>\n</code></pre>"
+ },
+ {
+  "name": "ts-dual",
+  "lang": "typescript",
+  "dual": true,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki shiki-themes github-light github-dark has-diff has-highlighted has-focused\" style=\"background-color:#fff;--shiki-dark-bg:#24292e;color:#24292e;--shiki-dark:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> a</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 1</span></span>\n<span class=\"line diff remove\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> b</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 2</span></span>\n<span class=\"line highlighted\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> c</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 3</span></span>\n<span class=\"line focused\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> d</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 4</span></span>\n<span class=\"line highlighted error\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> e</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 5</span></span>\n<span class=\"line highlighted warning\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> f</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 6</span></span>\n<span class=\"line highlighted info\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> g</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 7</span></span>\n<span class=\"line highlighted\"><span style=\"color:#D73A49;--shiki-dark:#F97583\">const</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> h</span><span style=\"color:#D73A49;--shiki-dark:#F97583\"> =</span><span style=\"color:#005CC5;--shiki-dark:#79B8FF\"> 8</span></span>\n<span class=\"line highlighted\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(a) </span></span>\n<span class=\"line highlighted\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(b)</span></span>\n<span class=\"line highlighted\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(c)</span></span>\n<span class=\"line diff add\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(d) </span><span style=\"color:#6A737D;--shiki-dark:#6A737D\">// keep this comment</span></span>\n<span class=\"line diff remove\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(e) </span></span>\n<span class=\"line diff add focused\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(f) </span></span>\n<span class=\"line\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(g) </span></span>\n<span class=\"line\"><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">console.</span><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">log</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">(h) </span><span style=\"color:#6A737D;--shiki-dark:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line focused\"><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">  indented</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">()</span></span>\n<span class=\"line focused\"><span style=\"color:#6F42C1;--shiki-dark:#B392F0\">  more</span><span style=\"color:#24292E;--shiki-dark:#E1E4E8\">()</span></span>\n</code></pre>"
+ },
+ {
+  "name": "js-meta",
+  "lang": "javascript",
+  "dual": false,
+  "meta": "{1,3-4}",
+  "transformers": [
+   "meta-highlight",
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "const a = 1 // [!code ++]\nconst b = 2 // [!code --]\n// [!code highlight]\nconst c = 3\nconst d = 4 // [!code focus]\nconst e = 5 // [!code error]\nconst f = 6 // [!code warning]\nconst g = 7 // [!code info]\nconst h = 8 // [!code hl]\nconsole.log(a) // [!code highlight:3]\nconsole.log(b)\nconsole.log(c)\nconsole.log(d) // keep this comment [!code ++]\nconsole.log(e) /* [!code --] */\nconsole.log(f) // [!code ++] [!code focus]\nconsole.log(g) // [!CODE HIGHLIGHT]\nconsole.log(h) // [!code unknown]\n  // [!code focus:2]\n  indented()\n  more()\n// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line highlighted diff add\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> b</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 2</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 3</span></span>\n<span class=\"line focused\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> d</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 4</span></span>\n<span class=\"line highlighted error\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> e</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 5</span></span>\n<span class=\"line highlighted warning\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> f</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 6</span></span>\n<span class=\"line highlighted info\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> g</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 7</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> h</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 8</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(a) </span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(b)</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(c)</span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(d) </span><span style=\"color:#6A737D\">// keep this comment</span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(e) </span></span>\n<span class=\"line diff add focused\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(f) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(g) </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">console.</span><span style=\"color:#B392F0\">log</span><span style=\"color:#E1E4E8\">(h) </span><span style=\"color:#6A737D\">// [!code unknown]</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  indented</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line focused\"><span style=\"color:#B392F0\">  more</span><span style=\"color:#E1E4E8\">()</span></span>\n</code></pre>"
+ },
+ {
+  "name": "js-meta-only",
+  "lang": "javascript",
+  "dual": false,
+  "meta": "title=\"a.js\" {2}",
+  "transformers": [
+   "meta-highlight"
+  ],
+  "code": "let x = 1\nlet y = 2\nlet z = 3",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> x </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> y </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 2</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> z </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 3</span></span></code></pre>"
+ },
+ {
+  "name": "js-meta-none",
+  "lang": "javascript",
+  "dual": false,
+  "meta": "title=\"a.js\"",
+  "transformers": [
+   "meta-highlight"
+  ],
+  "code": "let x = 1\nlet y = 2",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> x </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> y </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 2</span></span></code></pre>"
+ },
+ {
+  "name": "rust",
+  "lang": "rust",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "fn main() {\n    let a = 1; // [!code ++]\n    let b = 2; // [!code --]\n    // [!code highlight:2]\n    println!(\"{a}\");\n    println!(\"{b}\");\n    /* [!code focus] */\n    let c = a + b; /* [!code error] */\n}\n// [!code --]\n",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">fn</span><span style=\"color:#B392F0\"> main</span><span style=\"color:#E1E4E8\">() {</span></span>\n<span class=\"line diff add\"><span style=\"color:#F97583\">    let</span><span style=\"color:#E1E4E8\"> a </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">    let</span><span style=\"color:#E1E4E8\"> b </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 2</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line highlighted\"><span style=\"color:#B392F0\">    println!</span><span style=\"color:#E1E4E8\">(</span><span style=\"color:#9ECBFF\">\"{a}\"</span><span style=\"color:#E1E4E8\">);</span></span>\n<span class=\"line highlighted\"><span style=\"color:#B392F0\">    println!</span><span style=\"color:#E1E4E8\">(</span><span style=\"color:#9ECBFF\">\"{b}\"</span><span style=\"color:#E1E4E8\">);</span></span>\n<span class=\"line focused highlighted error\"><span style=\"color:#F97583\">    let</span><span style=\"color:#E1E4E8\"> c </span><span style=\"color:#F97583\">=</span><span style=\"color:#E1E4E8\"> a </span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\"> b; </span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">}</span></span>\n<span class=\"line diff remove\"></span></code></pre>"
+ },
+ {
+  "name": "python",
+  "lang": "python",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "def f(): # [!code ++]\n    return 1 # [!code --]\n# [!code highlight]\nx = f()\nprint(x)  # comment [!code focus]\n",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#F97583\">def</span><span style=\"color:#B392F0\"> f</span><span style=\"color:#E1E4E8\">(): </span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">    return</span><span style=\"color:#79B8FF\"> 1</span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">x </span><span style=\"color:#F97583\">=</span><span style=\"color:#E1E4E8\"> f()</span></span>\n<span class=\"line focused\"><span style=\"color:#79B8FF\">print</span><span style=\"color:#E1E4E8\">(x)  </span><span style=\"color:#6A737D\"># comment</span></span>\n<span class=\"line\"></span></code></pre>"
+ },
+ {
+  "name": "shell",
+  "lang": "shellscript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "echo a # [!code ++]\necho b # [!code --]\n  # [!code warning]\nls -la",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#79B8FF\">echo</span><span style=\"color:#9ECBFF\"> a</span></span>\n<span class=\"line diff remove\"><span style=\"color:#79B8FF\">echo</span><span style=\"color:#9ECBFF\"> b</span></span>\n<span class=\"line highlighted warning\"><span style=\"color:#B392F0\">ls</span><span style=\"color:#79B8FF\"> -la</span></span></code></pre>"
+ },
+ {
+  "name": "css",
+  "lang": "css",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "a { color: red; } /* [!code ++] */\nb { color: blue; } /* [!code --] */\n/* [!code highlight] */\nc { color: green; }",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#85E89D\">a</span><span style=\"color:#E1E4E8\"> { </span><span style=\"color:#79B8FF\">color</span><span style=\"color:#E1E4E8\">: </span><span style=\"color:#79B8FF\">red</span><span style=\"color:#E1E4E8\">; } </span></span>\n<span class=\"line diff remove\"><span style=\"color:#85E89D\">b</span><span style=\"color:#E1E4E8\"> { </span><span style=\"color:#79B8FF\">color</span><span style=\"color:#E1E4E8\">: </span><span style=\"color:#79B8FF\">blue</span><span style=\"color:#E1E4E8\">; } </span></span>\n<span class=\"line highlighted\"><span style=\"color:#E1E4E8\">c { </span><span style=\"color:#79B8FF\">color</span><span style=\"color:#E1E4E8\">: </span><span style=\"color:#79B8FF\">green</span><span style=\"color:#E1E4E8\">; }</span></span></code></pre>"
+ },
+ {
+  "name": "html",
+  "lang": "html",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "<div> <!-- [!code ++] -->\n  <p>Hi</p> <!-- [!code --] -->\n<!-- [!code focus] -->\n</div>",
+  "html": "<pre class=\"shiki github-dark has-diff has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#E1E4E8\">&#x3C;</span><span style=\"color:#85E89D\">div</span><span style=\"color:#E1E4E8\">> </span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">  &#x3C;</span><span style=\"color:#85E89D\">p</span><span style=\"color:#E1E4E8\">>Hi&#x3C;/</span><span style=\"color:#85E89D\">p</span><span style=\"color:#E1E4E8\">> </span></span>\n<span class=\"line focused\"><span style=\"color:#E1E4E8\">&#x3C;/</span><span style=\"color:#85E89D\">div</span><span style=\"color:#E1E4E8\">></span></span></code></pre>"
+ },
+ {
+  "name": "php",
+  "lang": "php",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "<?php\n$a = 1; // [!code ++]\n$b = 2; # [!code --]\n// [!code highlight]\necho $a;",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">&#x3C;?</span><span style=\"color:#79B8FF\">php</span></span>\n<span class=\"line diff add\"><span style=\"color:#E1E4E8\">$a </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line diff remove\"><span style=\"color:#E1E4E8\">$b </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 2</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line highlighted\"><span style=\"color:#79B8FF\">echo</span><span style=\"color:#E1E4E8\"> $a;</span></span></code></pre>"
+ },
+ {
+  "name": "sql",
+  "lang": "sql",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "SELECT 1; -- [!code ++]\nSELECT 2; -- [!code --]\n-- [!code highlight]\nSELECT 3;",
+  "html": "<pre class=\"shiki github-dark has-diff has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line diff add\"><span style=\"color:#F97583\">SELECT</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line diff remove\"><span style=\"color:#F97583\">SELECT</span><span style=\"color:#79B8FF\"> 2</span><span style=\"color:#E1E4E8\">; </span></span>\n<span class=\"line highlighted\"><span style=\"color:#F97583\">SELECT</span><span style=\"color:#79B8FF\"> 3</span><span style=\"color:#E1E4E8\">;</span></span></code></pre>"
+ },
+ {
+  "name": "no-notation",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "const a = 1 // plain comment\nconst url = \"http://example.com\" // [!code ++]\nconst s = \"// not a comment\"\n/** doc [!code focus] */\nlet x = 1 // a // b",
+  "html": "<pre class=\"shiki github-dark has-diff has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#6A737D\"> // plain comment</span></span>\n<span class=\"line diff add\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> url</span><span style=\"color:#F97583\"> =</span><span style=\"color:#9ECBFF\"> \"http://example.com\"</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> s</span><span style=\"color:#F97583\"> =</span><span style=\"color:#9ECBFF\"> \"// not a comment\"</span></span>\n<span class=\"line focused\"><span style=\"color:#6A737D\">/** doc */</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">let</span><span style=\"color:#E1E4E8\"> x </span><span style=\"color:#F97583\">=</span><span style=\"color:#79B8FF\"> 1</span><span style=\"color:#6A737D\"> // a</span><span style=\"color:#6A737D\"> // b</span></span></code></pre>"
+ },
+ {
+  "name": "range-past-end",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-highlight"
+  ],
+  "code": "a() // [!code highlight:10]\nb()",
+  "html": "<pre class=\"shiki github-dark has-highlighted\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line highlighted\"><span style=\"color:#B392F0\">a</span><span style=\"color:#E1E4E8\">() </span></span>\n<span class=\"line highlighted\"><span style=\"color:#B392F0\">b</span><span style=\"color:#E1E4E8\">()</span></span></code></pre>"
+ },
+ {
+  "name": "only-notation",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff"
+  ],
+  "code": "// [!code ++]",
+  "html": "<pre class=\"shiki github-dark has-diff\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code></code></pre>"
+ },
+ {
+  "name": "empty-lines",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "\n// [!code ++]\n\nx()\n\n// [!code --]\n",
+  "html": "<pre class=\"shiki github-dark has-diff\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"></span>\n<span class=\"line diff add\"></span>\n<span class=\"line\"><span style=\"color:#B392F0\">x</span><span style=\"color:#E1E4E8\">()</span></span>\n<span class=\"line\"></span>\n<span class=\"line diff remove\"></span></code></pre>"
+ },
+ {
+  "name": "plaintext",
+  "lang": "text",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "hello // [!code ++]\n// [!code focus]\nworld",
+  "html": "<pre class=\"shiki github-dark has-focused\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span>hello // [!code ++]</span></span>\n<span class=\"line focused\"><span>world</span></span></code></pre>"
+ },
+ {
+  "name": "json",
+  "lang": "json",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-diff",
+   "notation-highlight",
+   "notation-focus",
+   "notation-error-level"
+  ],
+  "code": "{\n  \"a\": 1, // [!code ++]\n  \"b\": 2 // [!code --]\n}",
+  "html": "<pre class=\"shiki github-dark has-diff\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#E1E4E8\">{</span></span>\n<span class=\"line diff add\"><span style=\"color:#79B8FF\">  \"a\"</span><span style=\"color:#E1E4E8\">: </span><span style=\"color:#79B8FF\">1</span><span style=\"color:#E1E4E8\">, </span></span>\n<span class=\"line diff remove\"><span style=\"color:#79B8FF\">  \"b\"</span><span style=\"color:#E1E4E8\">: </span><span style=\"color:#79B8FF\">2</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\">}</span></span></code></pre>"
+ }
+]
