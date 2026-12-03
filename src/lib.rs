@@ -39,12 +39,13 @@ mod options;
 mod regex;
 mod theme;
 mod tokens;
+mod transformers;
 
 pub use error::{Error, Result};
 pub use highlighter::Highlighter;
 pub use language::Language;
 pub use options::{
-    ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection,
+    ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection, Transformer,
 };
 pub use theme::{font_style, Theme, ThemeScope, ThemeSetting, ThemeStyle};
 pub use tokens::{ThemedToken, TokensResult};
