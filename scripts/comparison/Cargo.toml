@@ -1,0 +1,13 @@
+[package]
+name = "engine-comparison"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Kept out of the oxlight package and workspace: it only compares oxlight
+# with syntect (see docs/performance.md).
+[workspace]
+
+[dependencies]
+oxlight = { path = "../.." }
+syntect = { version = "=5.3.0", default-features = false, features = ["default-fancy"] }
