@@ -150,6 +150,16 @@ with `node scripts/fixtures/corpus.mjs <dir>`:
 OXLIGHT_CORPUS=<dir> cargo test --release --test corpus -- --nocapture
 ```
 
+## Performance
+
+With the same grammars and theme, oxlight highlights Rust about 2 times
+faster than Shiki 4.6 in Node, and JavaScript about 1.1 times faster (the
+regex searches dominate there). syntect, with its own Sublime syntaxes, is
+slower than both on the same files. The
+[comparison](docs/performance.md#comparison-with-shiki-and-syntect) has the
+numbers and the commands to rerun it; the rest of `docs/performance.md`
+tracks oxlight's own optimizations.
+
 ## Credits
 
 oxlight translates code from [vscode-textmate](https://github.com/microsoft/vscode-textmate)
