@@ -1,0 +1,69 @@
+name: Benchmarks
+
+# Compares the highlighting benchmark of a pull request with its base branch
+# on the same runner, in alternating order (scripts/compare-performance.py),
+# and writes the result to the job summary. Shared runners are noisy: read it
+# as a signal for large changes, not as a gate. The job never fails the PR.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: head
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build both benchmark binaries
+        shell: bash
+        run: |
+          bench_binary() {
+            cargo bench --locked --bench highlight --no-run --message-format=json --manifest-path "$1/Cargo.toml" |
+              python3 -c 'import json, sys
+          for line in sys.stdin:
+              item = json.loads(line)
+              if item.get("executable") and item["target"]["name"] == "highlight":
+                  print(item["executable"])'
+          }
+          echo "BASE_BIN=$(bench_binary base)" >> "$GITHUB_ENV"
+          echo "HEAD_BIN=$(bench_binary head)" >> "$GITHUB_ENV"
+      - name: Compare
+        shell: bash
+        run: |
+          if python3 head/scripts/compare-performance.py "$BASE_BIN" "$HEAD_BIN" --pairs 4 > result.md 2> error.txt; then
+            {
+              echo "### Benchmarks: base (before) vs pull request (after)"
+              echo
+              echo "Medians of 4 alternating pairs on one shared runner. A speedup above 1 means faster."
+              echo
+              cat result.md
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Benchmarks: not compared"
+              echo
+              echo "The comparison stopped, usually because the pull request changes the workloads:"
+              echo
+              echo '```'
+              tail -5 error.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
