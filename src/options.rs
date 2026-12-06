@@ -55,6 +55,28 @@ pub enum MergeWhitespaces {
     Auto,
 }
 
+/// A line transformer of `@shikijs/transformers`, applied by
+/// [`crate::Highlighter::code_to_html`] with its default class names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Transformer {
+    /// `transformerNotationDiff`: `[!code ++]` and `[!code --]` comments add
+    /// `diff add` / `diff remove` to the line and `has-diff` to `<pre>`.
+    NotationDiff,
+    /// `transformerNotationHighlight`: `[!code highlight]` (or `hl`, with an
+    /// optional `:N` line count) adds `highlighted`, and `has-highlighted` to `<pre>`.
+    NotationHighlight,
+    /// `transformerNotationFocus`: `[!code focus]` adds `focused`, and
+    /// `has-focused` to `<pre>`.
+    NotationFocus,
+    /// `transformerNotationErrorLevel`: `[!code error]`, `[!code warning]` and
+    /// `[!code info]` add `highlighted` and the level, and `has-highlighted` to `<pre>`.
+    NotationErrorLevel,
+    /// `transformerMetaHighlight`: `{1,3-5}` in [`HighlightOptions::meta`]
+    /// adds `highlighted` to those lines (1-based).
+    MetaHighlight,
+}
+
 /// Options shared by tokenization and HTML rendering.
 #[derive(Clone, Debug)]
 pub struct HighlightOptions {
@@ -80,6 +102,12 @@ pub struct HighlightOptions {
     pub root_style: bool,
     /// Record TextMate scopes on each token (see [`crate::ThemedToken::scopes`]).
     pub include_scopes: bool,
+    /// Line transformers applied to the HTML, in order (like Shiki's
+    /// `transformers` option). Tokens are not affected.
+    pub transformers: Vec<Transformer>,
+    /// The code block's meta string (Shiki's `meta.__raw`), read by
+    /// [`Transformer::MetaHighlight`].
+    pub meta: Option<String>,
 }
 
 impl HighlightOptions {
@@ -125,6 +153,8 @@ impl HighlightOptions {
             tabindex: Some("0".into()),
             root_style: true,
             include_scopes: false,
+            transformers: Vec::new(),
+            meta: None,
         }
     }
 
