@@ -17,7 +17,7 @@ Follow Rust 2021 conventions and use `cargo fmt --all` for standard four-space i
 
 ## Testing
 
-Run `cargo test --all-targets` for unit and integration tests and `cargo test --doc` for doctests. Put private logic tests in inline `#[cfg(test)]` modules and public API regressions in `tests/api.rs` or the relevant integration suite. Name tests for the behavior they verify, such as `single_theme_matches_shiki`.
+Run `cargo test --all-targets` for unit and integration tests and `cargo test --doc` for doctests. Put private logic tests in inline `#[cfg(test)]` modules and public API regressions in `tests/api.rs` or the relevant integration suite. Name tests for the behavior they verify, such as `single_theme_matches_shiki`. Fuzz with `cargo +nightly fuzz run highlight -O fuzz/corpus/highlight fuzz/seeds/highlight -- -timeout=10` (install with `cargo install cargo-fuzz`); a weekly workflow runs it too.
 
 `tests/golden.rs` compares HTML byte for byte with Shiki. Use `<name>.<language>.txt` for new samples in `tests/fixtures/samples/`. Regenerate reference outputs with `(cd scripts/fixtures && npm ci && npm run generate)` and review the fixture diff.
 

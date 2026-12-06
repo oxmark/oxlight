@@ -9,7 +9,7 @@ repository = "https://github.com/oxmark/oxlight"
 readme = "README.md"
 keywords = ["highlighting", "syntax", "textmate", "shiki"]
 categories = ["text-processing", "parsing"]
-exclude = ["/scripts", "/.github", "/tests", "/benches", "/docs/performance.md"]
+exclude = ["/scripts", "/.github", "/tests", "/benches", "/docs/performance.md", "/fuzz"]
 
 [[bench]]
 name = "highlight"
