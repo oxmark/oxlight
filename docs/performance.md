@@ -112,6 +112,44 @@ oxlight is about 2.1 times faster than Shiki on Rust and 1.1 times on
 JavaScript, where the time goes almost entirely into Oniguruma searches, which
 both engines run (natively here, as WebAssembly in Shiki).
 
+## Experiment: Oniguruma RegSet (not retained)
+
+`Scanner` runs one Oniguruma search per pattern and keeps the leftmost match.
+Oniguruma also has a RegSet API (`onig_regset_search` with
+`ONIG_REGSET_POSITION_LEAD`) that searches a whole pattern list in one pass
+and returns the leftmost match, the lowest index winning ties. That is exactly
+the scanner's rule. A spike on 2026-12-03 compiled every scanner a second time
+into an `OnigRegSet` through `onig_sys` (the `onig` crate does not wrap it),
+kept it behind a `Mutex` with a `try_lock` fallback, and used it instead of the
+per-pattern loop. With the set used for every search, all golden and grammar
+tests still passed, so the semantics match.
+
+Timings (best of 5, ns/op, Linux x86_64 cloud container, 4 vCPU):
+
+| Workload | Per-pattern (current) | RegSet, every line | RegSet, lines up to 512 bytes |
+| --- | ---: | ---: | ---: |
+| `rust_html_large` | 28.9 M | 46.4 M (+61%) | 45.0 M (+56%) |
+| `rust_source_html` | 5.84 M | 9.10 M (+56%) | 8.81 M (+51%) |
+| `typescript_html_large` | 45.0 M | 33.7 M (-25%) | 34.3 M (-24%) |
+| `json_html_large` | 5.44 M | 5.29 M (-3%) | 5.23 M (-4%) |
+| `json_html_long_line` | 2.51 M | 43.5 M (+17×) | 2.48 M (-1%) |
+| `cold_rust_html` | 2.02 M | 3.35 M (+66%) | |
+
+The per-pattern loop wins because of `ScanCache`: a pattern searched from
+`from` with a match at `m` gives the same match for any start up to `m`, so
+most searches after the first on a line are free, and the loop stops at the
+first pattern that matches at the start position. A RegSet search returns
+only the winning regex, so it cannot fill that cache and has to rescan every
+pattern from each new position. That is why long lines collapse. Building the
+set also doubles compilation, which shows in `cold_rust_html`.
+
+The TypeScript grammar is the exception: its scanners are long lists whose
+cached results are rarely reusable, and the single pass saves a quarter of the
+time. A per-scanner choice (for example, switching to the set once a scanner's
+cache hit rate stays low) could capture that gain without the losses, but it
+adds unsafe FFI and a second compiled copy of every grammar. It is not worth
+it until a real workload is dominated by such grammars.
+
 ## Correctness checks
 
 All targets passed on Rust 1.98.1 and 1.82.0. The tests cover 90 checked-in Shiki reference outputs and include regressions for capture reuse, escaped CSS, UTF-8 offsets, and concurrent first use. A separate release-mode corpus matched Shiki 3.23.0 across 14 files and three themes on both revisions. Formatting, Clippy, doctests, documentation generation, and package verification also passed.

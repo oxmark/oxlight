@@ -116,31 +116,62 @@ the `.NOTICE` file next to the pack. The grammars retain their upstream licenses
 | `mergeWhitespaces`, `mergeSameStyleTokens` | `merge_whitespaces`, `merge_same_style_tokens` |
 | `tabindex`, `rootStyle` | `tabindex`, `root_style` |
 | `includeExplanation: 'scopeName'` | `include_scopes` |
+| `transformers` (line transformers of `@shikijs/transformers`) | `transformers`, see below |
+| `meta: { __raw }` | `meta` |
 
 By default, `code_to_tokens` keeps the grammar's whitespace tokens and
 `code_to_html` merges whitespace-only tokens into the next token. Set
 `merge_whitespaces` to `MergeWhitespaces::Merge`, `Keep`, or `Never` to
 choose the same behavior for both methods.
 
+### Line transformers
+
+`code_to_html` can apply the line transformers of `@shikijs/transformers`,
+with their default class names:
+
+| Shiki | oxlight | Marks |
+| --- | --- | --- |
+| `transformerNotationDiff()` | `Transformer::NotationDiff` | `// [!code ++]`, `// [!code --]` |
+| `transformerNotationHighlight()` | `Transformer::NotationHighlight` | `// [!code highlight]`, `// [!code hl:3]` |
+| `transformerNotationFocus()` | `Transformer::NotationFocus` | `// [!code focus]` |
+| `transformerNotationErrorLevel()` | `Transformer::NotationErrorLevel` | `// [!code error]`, `warning`, `info` |
+| `transformerMetaHighlight()` | `Transformer::MetaHighlight` | `{1,3-5}` in `meta` |
+
+```rust
+use oxlight::{HighlightOptions, Transformer};
+
+let mut options = HighlightOptions::new("typescript", "github-dark");
+options.transformers = vec![Transformer::NotationDiff, Transformer::NotationFocus];
+let html = highlighter.code_to_html("const a = 1 // [!code ++]", &options)?;
+```
+
+The notation comments are removed from the output, and a line holding only a
+notation is dropped. Style the classes (`.line.diff.add`, `.has-focused
+.line:not(.focused)`...) as the Shiki documentation shows.
+
 ## Differences with Shiki
 
 - Token offsets are **UTF-8 byte offsets**, not UTF-16 offsets.
 - A regex that Oniguruma cannot compile never matches, instead of failing the
   whole highlighting.
-- Not ported yet: transformers and decorations, the `ansi` language, the
+- Not ported yet: custom transformers, the word-highlight and rendering
+  transformers of `@shikijs/transformers`, decorations, the `ansi` language, the
   `inline` structure, grammar state across calls, explanations with theme
   settings.
 
 ## Compatibility testing
 
 `tests/golden.rs` compares the HTML of oxlight with the HTML of Shiki 4.6
-for 10 samples, 9 languages and 8 themes, plus a light/dark rendering. The
-fixtures are generated from the real Shiki:
+for 10 samples, 9 languages and 8 themes, plus a light/dark rendering.
+`tests/transformers.rs` compares the line transformers with
+`@shikijs/transformers` 4.6 on 21 cases. The fixtures are generated from the
+real Shiki:
 
 ```sh
 cd scripts/fixtures
 npm install
 npm run generate
+node transformers.mjs
 ```
 
 `tests/corpus.rs` runs the same comparison on any directory of files, prepared
