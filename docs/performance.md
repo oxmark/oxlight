@@ -70,6 +70,48 @@ RUSTFLAGS="-C target-cpu=native" CARGO_PROFILE_BENCH_LTO=thin \
   CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 cargo bench --locked --bench highlight
 ```
 
+## Comparison with Shiki and syntect
+
+`scripts/comparison` is a separate crate (outside the package and the
+workspace) that times code-to-HTML highlighting with oxlight and syntect on
+one file; `scripts/fixtures/bench-shiki.mjs` does the same with Shiki in
+Node. Both report the best of 15 runs after 3 warm-up runs.
+
+```sh
+(cd scripts/comparison && cargo run --release -- <file> rust rs)
+(cd scripts/fixtures && npm install && node bench-shiki.mjs <file> rust)
+```
+
+oxlight and Shiki use the same grammars and theme (`tests/fixtures`,
+`github-dark`), so they do the same work and produce the same HTML. syntect
+uses its own Sublime syntaxes and `base16-ocean.dark`: a different grammar
+does different work, so its row is a direction only. It is built with the
+pure-Rust `fancy-regex` engine.
+
+Linux x86_64 cloud container (4 vCPU Xeon @ 2.30 GHz), Rust 1.97.0,
+Node 22.23, measured on 2026-12-03. Shared cloud hosts are noisy, so read the
+ratios.
+
+**Rust**: 146 KB, the oxlight sources and tests concatenated.
+
+| Engine | Time | Throughput |
+| --- | ---: | ---: |
+| oxlight | 105.9 ms | 1.4 MB/s |
+| Shiki 4.6 (Node, Oniguruma wasm) | 221.0 ms | 0.7 MB/s |
+| syntect 5.3 (fancy-regex) | 274.7 ms | 0.5 MB/s |
+
+**JavaScript**: 16 KB, the fixture generator scripts concatenated.
+
+| Engine | Time | Throughput |
+| --- | ---: | ---: |
+| oxlight | 34.3 ms | 0.5 MB/s |
+| Shiki 4.6 (Node, Oniguruma wasm) | 38.8 ms | 0.4 MB/s |
+| syntect 5.3 (fancy-regex) | 41.7 ms | 0.4 MB/s |
+
+oxlight is about 2.1 times faster than Shiki on Rust and 1.1 times on
+JavaScript, where the time goes almost entirely into Oniguruma searches, which
+both engines run (natively here, as WebAssembly in Shiki).
+
 ## Experiment: Oniguruma RegSet (not retained)
 
 `Scanner` runs one Oniguruma search per pattern and keeps the leftmost match.
