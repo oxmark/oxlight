@@ -1,0 +1,37 @@
+name: Upstream
+
+# Opens an issue when a new version of an upstream package this port follows
+# is published, so the port does not silently fall behind.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the pinned versions with npm
+        run: |
+          set -euo pipefail
+          jq -r '.dependencies | to_entries[] | select(.value | test("^[0-9]")) | "\(.key) \(.value)"' scripts/fixtures/package.json > pins.txt
+          while read -r package pinned; do
+            latest=$(npm view "$package" version < /dev/null)
+            echo "$package: pinned $pinned, latest $latest"
+            if [ "$latest" = "$pinned" ]; then
+              continue
+            fi
+            title="Upstream: $package $latest is out (port follows $pinned)"
+            if gh api "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title' | grep -qxF "$title"; then
+              continue
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$package $latest is published on npm, and this repository is checked against $pinned. Review the upstream changelog: https://www.npmjs.com/package/$package?activeTab=versions" < /dev/null > /dev/null
+          done < pins.txt
