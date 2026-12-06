@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/oxmark/oxlight/compare/v0.1.0...v0.1.1) (2026-12-06)
+
+
+### Features
+
+* follow Shiki 4.6.0 and tm-grammars 1.32.22 ([#11](https://github.com/oxmark/oxlight/issues/11)) ([24ace73](https://github.com/oxmark/oxlight/commit/24ace73ac6117b4f03f3953fa61598338af00841))
+* port the line transformers of @shikijs/transformers ([#13](https://github.com/oxmark/oxlight/issues/13)) ([e840ba2](https://github.com/oxmark/oxlight/commit/e840ba2e29196f76eed8a3c34851b9b276771710))
+
 ## 0.1.0 (2026-12-01)
 
 
