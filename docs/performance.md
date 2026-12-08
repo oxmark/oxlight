@@ -233,17 +233,23 @@ search. All global symbols carry an `oxl_` prefix, so the copy links next to
 the `onig` crate; the transformers' regexes use the same bindings, and the
 `onig` and `onig_sys` dependencies are gone.
 
+The cache keeps the size of its buffer while a search borrows it: the
+matcher sees the buffer as a whole number of stack entries after the
+pointer table, which rounds its size down, and regexes with more capture
+pointers would otherwise grow it again with `realloc` (5% of searches,
+3% of all instructions on Rust).
+
 Instructions per `code_to_html` call, same setup as the previous section:
 
 | Input | Bytes | Before | After | Change |
 | --- | ---: | ---: | ---: | ---: |
-| Rust (oxlight sources) | 40,000 | 221.4 M | 207.0 M | -6.5% |
-| TypeScript sample ×40 | 23,080 | 461.4 M | 438.1 M | -5.0% |
-| JavaScript (fixture scripts) | 18,172 | 361.5 M | 348.6 M | -3.6% |
-| JSON sample ×40 | 8,840 | 22.8 M | 18.6 M | -18.5% |
-| Python sample ×30 | 14,940 | 158.6 M | 140.0 M | -11.7% |
-| PHP sample ×30 | 27,720 | 449.5 M | 413.0 M | -8.1% |
-| Markdown sample ×30 | 8,730 | 64.8 M | 61.1 M | -5.7% |
+| Rust (oxlight sources) | 40,000 | 221.4 M | 199.3 M | -10.0% |
+| TypeScript sample ×40 | 23,080 | 461.4 M | 437.8 M | -5.1% |
+| JavaScript (fixture scripts) | 18,172 | 361.5 M | 348.3 M | -3.7% |
+| JSON sample ×40 | 8,840 | 22.8 M | 18.6 M | -18.6% |
+| Python sample ×30 | 14,940 | 158.6 M | 136.0 M | -14.2% |
+| PHP sample ×30 | 27,720 | 449.5 M | 412.4 M | -8.3% |
+| Markdown sample ×30 | 8,730 | 64.8 M | 60.3 M | -6.9% |
 
 Wall clock for the 201 KB Rust file, median of five alternating runs:
 123.5 ms before, 117.0 ms after (the host was faster than for the previous

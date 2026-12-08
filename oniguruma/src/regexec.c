@@ -1341,6 +1341,7 @@ struct OnigCalloutArgsStruct {
   if (IS_NOT_NULL(cache_)) {\
     size_t head_ = sizeof(StkPtrType) * (msa).ptr_num;\
     size_t need_ = head_ + sizeof(StackType) * INIT_MATCH_STACK_SIZE;\
+    if (IS_NULL(cache_->p)) cache_->size = 0;\
     if (cache_->size < need_) {\
       void* grown_ = xrealloc(cache_->p, need_);\
       if (IS_NOT_NULL(grown_)) {\
@@ -1351,8 +1352,8 @@ struct OnigCalloutArgsStruct {
     if (IS_NOT_NULL(cache_->p) && cache_->size >= need_) {\
       (msa).stack_p = cache_->p;\
       (msa).stack_n = (int )((cache_->size - head_) / sizeof(StackType));\
+      /* Keep the size: the stack count above rounds it down. */\
       cache_->p = 0;\
-      cache_->size = 0;\
     }\
   }\
 } while(0)
@@ -1366,10 +1367,13 @@ struct OnigCalloutArgsStruct {
     if (IS_NOT_NULL(cache_) && IS_NULL(cache_->p)\
         && size_ <= STACK_CACHE_MAX_SIZE) {\
       cache_->p = (msa).stack_p;\
-      cache_->size = size_;\
+      /* The size kept at adoption, unless the stack grew since. */\
+      if (size_ > cache_->size) cache_->size = size_;\
     }\
-    else\
+    else {\
       xfree((msa).stack_p);\
+      if (IS_NOT_NULL(cache_) && IS_NULL(cache_->p)) cache_->size = 0;\
+    }\
   }\
 } while(0)
 

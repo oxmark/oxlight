@@ -16,7 +16,7 @@
    unsigned int    match_stack_limit;
  #ifdef USE_RETRY_LIMIT
    unsigned long   retry_limit_in_match;
-@@ -1323,6 +1331,48 @@
+@@ -1323,6 +1331,52 @@
  
  #define MATCH_ARG_FREE(msa)  if ((msa).stack_p) xfree((msa).stack_p)
  
@@ -30,6 +30,7 @@
 +  if (IS_NOT_NULL(cache_)) {\
 +    size_t head_ = sizeof(StkPtrType) * (msa).ptr_num;\
 +    size_t need_ = head_ + sizeof(StackType) * INIT_MATCH_STACK_SIZE;\
++    if (IS_NULL(cache_->p)) cache_->size = 0;\
 +    if (cache_->size < need_) {\
 +      void* grown_ = xrealloc(cache_->p, need_);\
 +      if (IS_NOT_NULL(grown_)) {\
@@ -40,8 +41,8 @@
 +    if (IS_NOT_NULL(cache_->p) && cache_->size >= need_) {\
 +      (msa).stack_p = cache_->p;\
 +      (msa).stack_n = (int )((cache_->size - head_) / sizeof(StackType));\
++      /* Keep the size: the stack count above rounds it down. */\
 +      cache_->p = 0;\
-+      cache_->size = 0;\
 +    }\
 +  }\
 +} while(0)
@@ -55,17 +56,20 @@
 +    if (IS_NOT_NULL(cache_) && IS_NULL(cache_->p)\
 +        && size_ <= STACK_CACHE_MAX_SIZE) {\
 +      cache_->p = (msa).stack_p;\
-+      cache_->size = size_;\
++      /* The size kept at adoption, unless the stack grew since. */\
++      if (size_ > cache_->size) cache_->size = size_;\
 +    }\
-+    else\
++    else {\
 +      xfree((msa).stack_p);\
++      if (IS_NOT_NULL(cache_) && IS_NULL(cache_->p)) cache_->size = 0;\
++    }\
 +  }\
 +} while(0)
 +
  
  #define ALLOCA_PTR_NUM_LIMIT   50
  
-@@ -1507,6 +1557,7 @@
+@@ -1507,6 +1561,7 @@
  extern int
  onig_initialize_match_param(OnigMatchParam* mp)
  {
@@ -73,7 +77,7 @@
    mp->match_stack_limit  = MatchStackLimit;
  #ifdef USE_RETRY_LIMIT
    mp->retry_limit_in_match  = RetryLimitInMatch;
-@@ -5638,6 +5689,7 @@
+@@ -5638,6 +5693,7 @@
  #endif
  
    MATCH_ARG_INIT(msa, reg, option, region, orig_start, mp);
@@ -81,7 +85,7 @@
  
    s = (UChar* )start;
    if (forward != 0) {   /* forward search */
-@@ -5792,7 +5844,7 @@
+@@ -5792,7 +5848,7 @@
    r = ONIG_MISMATCH;
  
   finish:
@@ -90,7 +94,7 @@
  
    /* If result is mismatch and no FIND_NOT_EMPTY option,
       then the region is not set in match_at(). */
-@@ -5820,10 +5872,46 @@
+@@ -5820,10 +5876,46 @@
    return r;
  
   match:
