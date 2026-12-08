@@ -91,6 +91,7 @@ version = "0.1.1"
 dependencies = [
  "miniz_oxide",
  "onig",
+ "onig_sys",
  "serde",
  "serde_json",
  "thiserror",
