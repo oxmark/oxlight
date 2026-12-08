@@ -222,3 +222,29 @@ Another 9% goes to Oniguruma's own match stack: at the end of the first
 to the heap, so each search that reaches the matcher does a `malloc`, a 5 KB
 `memcpy` and a `free`. Oniguruma offers no API to keep that stack between
 searches, so removing it would need a patched Oniguruma build.
+
+## Patched Oniguruma with a reusable match stack (2026-12-08)
+
+oxlight now builds a vendored Oniguruma 6.9.10 (`oniguruma/`, see its
+README) with one patch: `onig_search_with_stack_cache()` takes the matcher's
+stack from a buffer that `ScanCache` keeps for the whole document, instead of
+starting on `alloca` and copying it to a fresh heap block at the end of each
+search. All global symbols carry an `oxl_` prefix, so the copy links next to
+the `onig` crate; the transformers' regexes use the same bindings, and the
+`onig` and `onig_sys` dependencies are gone.
+
+Instructions per `code_to_html` call, same setup as the previous section:
+
+| Input | Bytes | Before | After | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Rust (oxlight sources) | 40,000 | 221.4 M | 207.0 M | -6.5% |
+| TypeScript sample ×40 | 23,080 | 461.4 M | 438.1 M | -5.0% |
+| JavaScript (fixture scripts) | 18,172 | 361.5 M | 348.6 M | -3.6% |
+| JSON sample ×40 | 8,840 | 22.8 M | 18.6 M | -18.5% |
+| Python sample ×30 | 14,940 | 158.6 M | 140.0 M | -11.7% |
+| PHP sample ×30 | 27,720 | 449.5 M | 413.0 M | -8.1% |
+| Markdown sample ×30 | 8,730 | 64.8 M | 61.1 M | -5.7% |
+
+Wall clock for the 201 KB Rust file, median of five alternating runs:
+123.5 ms before, 117.0 ms after (the host was faster than for the previous
+section).

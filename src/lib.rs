@@ -35,6 +35,7 @@ mod grammar;
 mod highlighter;
 mod html;
 mod language;
+mod onig;
 mod options;
 mod regex;
 mod theme;

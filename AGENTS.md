@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Oxlight is a Rust library for syntax highlighting with TextMate grammars and VS Code themes. `src/lib.rs` defines the public API through re-exports. `src/highlighter.rs` coordinates highlighting, `src/grammar/` handles grammar compilation and tokenization, and `src/regex.rs` wraps Oniguruma. Theme matching, token processing, and HTML rendering live in `src/theme.rs`, `src/tokens.rs`, and `src/html.rs`. The runnable example is in `examples/highlight.rs`. Test assets live in `tests/fixtures/` and their generators in `scripts/fixtures/`.
+Oxlight is a Rust library for syntax highlighting with TextMate grammars and VS Code themes. `src/lib.rs` defines the public API through re-exports. `src/highlighter.rs` coordinates highlighting, `src/grammar/` handles grammar compilation and tokenization, and `src/regex.rs` implements the scanner on top of `src/onig.rs`, the bindings to the patched Oniguruma vendored in `oniguruma/` (see its README). Theme matching, token processing, and HTML rendering live in `src/theme.rs`, `src/tokens.rs`, and `src/html.rs`. The runnable example is in `examples/highlight.rs`. Test assets live in `tests/fixtures/` and their generators in `scripts/fixtures/`.
 
 ## Build and Development
 

@@ -29,7 +29,9 @@ let html = highlighter.code_to_html(
   and begin/while rules, captures, back references, `\A`/`\G` anchors,
   embedded grammars, injections), running on
   [Oniguruma](https://github.com/kkos/oniguruma), the regex engine the
-  grammars are written for.
+  grammars are written for. oxlight builds its own lightly patched copy
+  (see `oniguruma/README.md`), so it needs a C compiler but no system
+  library, and coexists with the `onig` crate.
 - **VS Code themes**: scope selectors with parent scopes, font styles, and
   Shiki's normalization (default colors, non-hex colors such as CSS variables,
   color replacements).

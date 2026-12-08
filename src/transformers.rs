@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use onig::{Regex, RegexOptions, Syntax};
+use crate::onig::{Regex, OPTION_IGNORECASE, OPTION_NONE};
 
 use crate::html::{escape_attribute, pre_attributes, write_token};
 use crate::options::{HighlightOptions, Transformer};
@@ -81,11 +81,11 @@ fn js_trim(s: &str) -> &str {
 
 fn regex(pattern: &str, ignore_case: bool) -> Regex {
     let options = if ignore_case {
-        RegexOptions::REGEX_OPTION_IGNORECASE
+        OPTION_IGNORECASE
     } else {
-        RegexOptions::REGEX_OPTION_NONE
+        OPTION_NONE
     };
-    Regex::with_options(pattern, options, Syntax::default()).expect("valid transformer regex")
+    Regex::new(pattern, options).expect("valid transformer regex")
 }
 
 macro_rules! static_regex {
@@ -360,8 +360,8 @@ impl<'t> Tree<'t> {
                 // removed line's comment is emptied first.
                 continue;
             };
-            let rest = re_notation().replace_all(&comment.info[1], "");
-            let standalone = js_trim(&regex.replace_all(&rest, "")).is_empty();
+            let rest = re_notation().remove_all(&comment.info[1]);
+            let standalone = js_trim(&regex.remove_all(&rest)).is_empty();
             if comment.is_line_comment_only && standalone {
                 line_idx += 1;
             }
