@@ -4,9 +4,11 @@
 //! searched from a start position, and the leftmost match wins. When several
 //! patterns match at the same position, the first one in the list wins.
 
+use std::ptr::{addr_of_mut, null_mut};
+use std::sync::{Mutex, Once};
 use std::time::Instant;
 
-use onig::{MatchParam, Regex, RegexOptions, Region, SearchOptions, Syntax};
+use onig::{Regex, RegexOptions, Region, Syntax};
 
 /// Start and end byte offsets of one capture group.
 ///
@@ -36,7 +38,7 @@ pub(crate) struct Scanner {
 }
 
 struct Pattern {
-    regex: Regex,
+    regex: RawRegex,
     /// Whether the pattern uses `\G`, whose result depends on the start position.
     has_g_anchor: bool,
 }
@@ -83,13 +85,7 @@ impl Scanner {
             .iter()
             .map(|p| {
                 let source = p.as_ref();
-                Regex::with_options(
-                    source,
-                    RegexOptions::REGEX_OPTION_CAPTURE_GROUP,
-                    Syntax::default(),
-                )
-                .ok()
-                .map(|regex| Pattern {
+                RawRegex::new(source).map(|regex| Pattern {
                     regex,
                     has_g_anchor: uses_g_anchor(source),
                 })
@@ -133,15 +129,8 @@ impl Scanner {
                 }
                 entry.position = pattern
                     .regex
-                    .search_with_param(
-                        text,
-                        start,
-                        text.len(),
-                        SearchOptions::SEARCH_OPTION_NONE,
-                        Some(&mut cache.region),
-                        MatchParam::default(),
-                    )
-                    .map_err(|_| ScanInterrupted)?
+                    .search(text, start, &mut cache.region)
+                    .ok_or(ScanInterrupted)?
                     .unwrap_or(NO_MATCH);
                 entry.line_id = line_id;
                 entry.from = start;
@@ -174,6 +163,92 @@ impl Scanner {
             index: best_index,
             captures: cache.entries[best_index].captures.clone(),
         }))
+    }
+}
+
+/// A compiled Oniguruma regex, searched with `onig_search`.
+///
+/// `onig::Regex::search_with_param` allocates, initializes and frees a match
+/// parameter block on every search, about 9% of the highlighting time;
+/// `onig_search` keeps the same default parameters on the C stack. The `onig`
+/// crate does not expose its raw regex, so this wrapper owns one.
+struct RawRegex(onig_sys::OnigRegex);
+
+// SAFETY: a compiled regex is immutable; Oniguruma allows concurrent searches
+// of one regex from several threads, each with its own region. The `onig`
+// crate makes the same promise for `onig::Regex`.
+unsafe impl Send for RawRegex {}
+unsafe impl Sync for RawRegex {}
+
+/// Serializes `onig_new`, as the `onig` crate does for its own calls.
+static COMPILE: Mutex<()> = Mutex::new(());
+
+impl RawRegex {
+    /// Compiles `pattern` like `onig::Regex::with_options` with capture groups
+    /// and the default (Ruby) syntax, or returns `None` if Oniguruma rejects it.
+    fn new(pattern: &str) -> Option<Self> {
+        // The first compilation initializes Oniguruma's global state, which
+        // is not thread safe. Doing it through the `onig` crate, under its
+        // lock, keeps it safe if other code in the process also uses `onig`.
+        static INIT: Once = Once::new();
+        INIT.call_once(|| drop(Regex::new("")));
+        let mut raw: onig_sys::OnigRegex = null_mut();
+        let mut error = onig_sys::OnigErrorInfo {
+            enc: null_mut(),
+            par: null_mut(),
+            par_end: null_mut(),
+        };
+        let _guard = COMPILE.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the pattern pointers delimit a live UTF-8 string, the
+        // encoding and syntax are Oniguruma's own statics, and `raw` and
+        // `error` are valid out-parameters.
+        let code = unsafe {
+            onig_sys::onig_new(
+                &mut raw,
+                pattern.as_ptr(),
+                pattern.as_ptr().add(pattern.len()),
+                RegexOptions::REGEX_OPTION_CAPTURE_GROUP.bits(),
+                addr_of_mut!(onig_sys::OnigEncodingUTF8),
+                Syntax::default() as *const Syntax as *mut onig_sys::OnigSyntaxType,
+                &mut error,
+            )
+        };
+        (code == onig_sys::ONIG_NORMAL as i32 && !raw.is_null()).then_some(Self(raw))
+    }
+
+    /// Searches `text` from byte `start` to its end. Returns the match
+    /// position, `Some(None)` without a match, or `None` if Oniguruma failed
+    /// (for example by reaching its retry limit).
+    fn search(&self, text: &str, start: usize, region: &mut Region) -> Option<Option<usize>> {
+        assert!(start <= text.len());
+        // SAFETY: `start` is within `text`, the end pointer is one past its
+        // last byte, the regex is live, and `Region` is a transparent wrapper
+        // around `OnigRegion`, which the `onig` crate passes the same way.
+        let result = unsafe {
+            let begin = text.as_ptr();
+            let end = begin.add(text.len());
+            onig_sys::onig_search(
+                self.0,
+                begin,
+                end,
+                begin.add(start),
+                end,
+                region as *mut Region as *mut onig_sys::OnigRegion,
+                onig_sys::ONIG_OPTION_NONE,
+            )
+        };
+        match result {
+            r if r >= 0 => Some(Some(r as usize)),
+            onig_sys::ONIG_MISMATCH => Some(None),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for RawRegex {
+    fn drop(&mut self) {
+        // SAFETY: the regex came from `onig_new` and is freed once.
+        unsafe { onig_sys::onig_free(self.0) }
     }
 }
 

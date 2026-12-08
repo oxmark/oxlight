@@ -186,3 +186,39 @@ python3 scripts/compare-performance.py "$before_executable" "$after_executable" 
 ```
 
 The baseline manifest copy adds the benchmark target. Its dependencies match the baseline lockfile. The comparator verifies workload names and sizes across both binaries before reporting a comparison.
+
+## Searching without a per-call match parameter (2026-12-08)
+
+A callgrind profile of highlighting Rust showed that `onig::Regex::search_with_param`
+spent about 9% of all instructions outside the regex engine: the `onig` crate
+takes its `MatchParam` by value, so every search allocated, initialized and
+freed an `OnigMatchParam`. `onig_search` does the same search with default
+parameters kept on the C stack. The `onig` crate does not expose its raw
+regex, so `src/regex.rs` now compiles patterns into a small `RawRegex`
+wrapper (`onig_new` with the same options and syntax, `onig_search`,
+`onig_free`) through `onig_sys`. The first compilation still goes through
+`onig::Regex`, under that crate's lock, so Oniguruma's global initialization
+stays thread safe when other code in the process uses `onig`.
+
+Instructions per `code_to_html` call (callgrind, `github-dark`, no time limit
+so that valgrind's slowdown cannot trip the per-line deadline, Linux x86_64,
+Rust 1.97.0):
+
+| Input | Bytes | Before | After | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Rust (oxlight sources) | 40,000 | 251.8 M | 221.5 M | -12.1% |
+| TypeScript sample ×40 | 23,080 | 500.8 M | 461.5 M | -7.9% |
+| JavaScript (fixture scripts) | 18,172 | 384.1 M | 361.2 M | -6.0% |
+| JSON sample ×40 | 8,840 | 25.0 M | 22.6 M | -9.4% |
+| Python sample ×30 | 14,940 | 175.9 M | 158.0 M | -10.1% |
+| PHP sample ×30 | 27,720 | 493.7 M | 449.0 M | -9.0% |
+| Markdown sample ×30 | 8,730 | 73.9 M | 64.9 M | -12.1% |
+
+Wall clock for the 201 KB Rust file, median of five alternating runs:
+201 ms before, 163 ms after.
+
+Another 9% goes to Oniguruma's own match stack: at the end of the first
+`match_at` of a search, `STACK_SAVE` copies the alloca'd stack (160 entries)
+to the heap, so each search that reaches the matcher does a `malloc`, a 5 KB
+`memcpy` and a `free`. Oniguruma offers no API to keep that stack between
+searches, so removing it would need a patched Oniguruma build.
