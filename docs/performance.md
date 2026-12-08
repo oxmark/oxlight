@@ -254,3 +254,36 @@ Instructions per `code_to_html` call, same setup as the previous section:
 Wall clock for the 201 KB Rust file, median of five alternating runs:
 123.5 ms before, 117.0 ms after (the host was faster than for the previous
 section).
+
+## Themes on threads, buffers and hashing (2026-12-08)
+
+Each idea from the list (reuse buffers, preallocate, borrow instead of
+copying, walk data in storage order, fewer indirections, hot/cold fields,
+threads) was measured on its own:
+
+- **Threads.** With several themes (`themes`, as oxmark uses for light and
+  dark), Shiki and oxlight tokenize the code once per theme. The passes are
+  independent, so from 8 KB of code and with more than one CPU, each extra
+  theme now runs on its own scoped thread, up to one per CPU. The tokens are
+  the same as the serial passes (a unit test compares both).
+- **Hashing.** The per-line scanner caches were looked up with SipHash on
+  every search. Their keys are a scanner address and a length that oxlight
+  sets, not the input, so they now use FxHash's multiply-rotate step.
+- **Measured and dropped.** Tokenizing spends about 70% of its instructions
+  in Oniguruma. Allocations made while tokenizing (scope stacks, capture
+  lists) are about 1%, and the per-search setup in C (region reset, match
+  parameters) about 4%, which no buffer reuse can remove without more
+  patching of Oniguruma.
+
+Wall clock, two themes (`github-light`, `github-dark`), median of nine runs,
+4 CPUs:
+
+| Input | Bytes | Before | After |
+| --- | ---: | ---: | ---: |
+| Rust (oxlight sources) | 201,483 | 234.6 ms | 127.9 ms |
+| Rust (oxlight sources) | 40,000 | 42.1 ms | 24.2 ms |
+| TypeScript sample ×40 | 23,080 | 82.8 ms | 45.0 ms |
+| JSON sample ×40 | 8,840 | 2.9 ms | 2.6 ms |
+
+Instructions per call with one theme (hashing only): Rust -0.7%, Python
+-0.2%, JSON -3.0%.

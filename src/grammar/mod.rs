@@ -6,6 +6,7 @@ pub(crate) mod raw;
 mod rule;
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -408,8 +409,41 @@ pub(crate) struct LineScratch {
     line_id: usize,
     text: String,
     pub tokens: Vec<RawToken>,
-    caches: RefCell<HashMap<(usize, usize), LineScannerCache>>,
-    prefixes: RefCell<HashMap<(usize, usize), LineScannerCache>>,
+    caches: RefCell<ScanCaches>,
+    prefixes: RefCell<ScanCaches>,
+}
+
+/// Search caches by scanner address and prefix length.
+type ScanCaches = HashMap<(usize, usize), LineScannerCache, BuildHasherDefault<AddressHasher>>;
+
+/// A hasher for the scan cache keys: a scanner address and a length, both
+/// set by oxlight rather than by the input, so they need no protection
+/// against chosen collisions. SipHash took 1% of tokenizing.
+#[derive(Default)]
+struct AddressHasher(u64);
+
+impl Hasher for AddressHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        // FxHash's step: rotate, mix in and multiply by an odd constant.
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 impl Grammar {
@@ -600,7 +634,7 @@ impl Grammar {
         prefixes.shrink_to(MAX_LINE_SCANNER_CACHES);
         let caches = scratch.caches.get_mut();
         if caches.len() > MAX_LINE_SCANNER_CACHES {
-            *caches = HashMap::new();
+            *caches = ScanCaches::default();
         }
         let mut tokens = LineTokens {
             tokens: &mut scratch.tokens,
@@ -630,8 +664,8 @@ struct Ctx<'a> {
     line_length: usize,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
-    caches: &'a RefCell<HashMap<(usize, usize), LineScannerCache>>,
-    prefixes: &'a RefCell<HashMap<(usize, usize), LineScannerCache>>,
+    caches: &'a RefCell<ScanCaches>,
+    prefixes: &'a RefCell<ScanCaches>,
 }
 
 const MAX_LINE_SCANNER_CACHES: usize = 64;

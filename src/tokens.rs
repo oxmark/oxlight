@@ -134,7 +134,7 @@ pub struct TokensResult {
 }
 
 /// Borrows token text and colors until the caller actually needs owned tokens.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Token<'a> {
     pub content: &'a str,
     offset: usize,
@@ -355,6 +355,62 @@ pub(crate) fn code_to_tokens<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Below this many bytes of code, themes are tokenized one after the other:
+/// starting a thread would cost more than it saves.
+const PARALLEL_MIN_BYTES: usize = 8 * 1024;
+
+/// Tokenizes `code` once per theme. Each theme is an independent pass over
+/// the grammar, so with enough code and CPUs the passes run on their own
+/// threads; the result is the same either way.
+fn tokenize_per_theme<'a>(
+    highlighter: &Highlighter,
+    code: &'a str,
+    options: &'a HighlightOptions,
+    themes: &[&'a Theme],
+) -> Result<Vec<Lines<'a>>> {
+    tokenize_per_theme_from(highlighter, code, options, themes, PARALLEL_MIN_BYTES)
+}
+
+fn tokenize_per_theme_from<'a>(
+    highlighter: &Highlighter,
+    code: &'a str,
+    options: &'a HighlightOptions,
+    themes: &[&'a Theme],
+    min_bytes: usize,
+) -> Result<Vec<Lines<'a>>> {
+    let tokenize =
+        |theme: &'a Theme| tokenize_with_theme(highlighter, code, &options.lang, theme, options);
+    // `available_parallelism` reads cgroup files on Linux: ask once.
+    static CPUS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let cpus = *CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    if themes.len() < 2 || cpus < 2 || code.len() < min_bytes {
+        return themes.iter().map(|theme| tokenize(theme)).collect();
+    }
+    std::thread::scope(|scope| {
+        // The calling thread takes the first theme and every theme past the
+        // number of CPUs.
+        let spawned: Vec<_> = themes[1..cpus.min(themes.len())]
+            .iter()
+            .map(|&theme| scope.spawn(move || tokenize(theme)))
+            .collect();
+        let mut out = Vec::with_capacity(themes.len());
+        out.push(tokenize(themes[0]));
+        let rest: Vec<_> = themes[cpus.min(themes.len())..]
+            .iter()
+            .map(|theme| tokenize(theme))
+            .collect();
+        for handle in spawned {
+            out.push(
+                handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            );
+        }
+        out.extend(rest);
+        out.into_iter().collect()
+    })
+}
+
 fn multi_theme_tokens<'a>(
     highlighter: &'a Highlighter,
     code: &'a str,
@@ -393,10 +449,7 @@ fn multi_theme_tokens<'a>(
                 .ok_or_else(|| Error::UnknownTheme(name.clone()))
         })
         .collect::<Result<_>>()?;
-    let per_theme: Vec<Lines<'_>> = resolved
-        .iter()
-        .map(|theme| tokenize_with_theme(highlighter, code, &options.lang, theme, options))
-        .collect::<Result<_>>()?;
+    let per_theme = tokenize_per_theme(highlighter, code, options, &resolved)?;
     let order: Vec<&str> = sorted.iter().map(|(c, _)| c.as_str()).collect();
     let tokens = sync_themes_tokenization(&per_theme, |variants| {
         flat_token_variants(variants, &order, prefix, default_color, rendering)
@@ -706,6 +759,29 @@ fn merge_adjacent_styled_tokens<'a>(lines: Lines<'a>, code: &'a str) -> Lines<'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themes_tokenized_on_threads_match_serial() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        let mut h = Highlighter::new();
+        let read = |p: String| std::fs::read_to_string(p).unwrap();
+        h.load_language_json(&read(format!("{dir}/langs/rust.json")))
+            .unwrap();
+        let names: Vec<String> = ["github-light", "github-dark", "nord"]
+            .iter()
+            .map(|t| {
+                h.load_theme_json(&read(format!("{dir}/themes/{t}.json")))
+                    .unwrap()
+            })
+            .collect();
+        let themes: Vec<&Theme> = names.iter().map(|n| h.theme(n).unwrap()).collect();
+        let code = include_str!("tokens.rs");
+        let options = HighlightOptions::new("rust", &names[0]);
+        let parallel = tokenize_per_theme_from(&h, code, &options, &themes, 0).unwrap();
+        let serial = tokenize_per_theme_from(&h, code, &options, &themes, usize::MAX).unwrap();
+        assert_eq!(parallel.len(), 3);
+        assert_eq!(format!("{parallel:?}"), format!("{serial:?}"));
+    }
 
     #[test]
     fn splits_lines_like_shiki() {
