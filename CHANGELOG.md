@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2](https://github.com/oxmark/oxlight/compare/v0.1.1...v0.1.2) (2026-12-09)
+
+
+### Performance Improvements
+
+* search with onig_search to skip the per-call match parameter ([#23](https://github.com/oxmark/oxlight/issues/23)) ([7104929](https://github.com/oxmark/oxlight/commit/71049298a7a1d85dc0afb40331ab46d27dbf0506))
+* tokenize themes on threads and hash scan caches with FxHash ([#26](https://github.com/oxmark/oxlight/issues/26)) ([8a789c8](https://github.com/oxmark/oxlight/commit/8a789c82e8cf7b57459c51326a2ace946fc160d1))
+* vendor Oniguruma with a match stack reused across searches ([#25](https://github.com/oxmark/oxlight/issues/25)) ([d064b46](https://github.com/oxmark/oxlight/commit/d064b46672b890c5560849d7a65621ea79da21d7))
+
 ## [0.1.1](https://github.com/oxmark/oxlight/compare/v0.1.0...v0.1.1) (2026-12-06)
 
 
