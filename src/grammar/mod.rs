@@ -11,6 +11,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+/// Whether `Instant::now` works. It panics on wasm32-unknown-unknown, which
+/// has no clock, so there the tokenizer ignores its time limit.
+const HAS_CLOCK: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+
 pub(crate) use compile::GrammarLookup;
 use compile::Injection;
 use raw::RawGrammar;
@@ -646,7 +650,9 @@ impl Grammar {
             theme,
             line_id: scratch.line_id,
             line_length: text.len(),
-            deadline: time_limit.and_then(|d| Instant::now().checked_add(d)),
+            deadline: time_limit
+                .filter(|_| HAS_CLOCK)
+                .and_then(|d| Instant::now().checked_add(d)),
             interrupted: Cell::new(false),
             caches: &scratch.caches,
             prefixes: &scratch.prefixes,
