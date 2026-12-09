@@ -234,3 +234,7 @@ Other Rust ports of Shiki were looked at: [`shiki`](https://github.com/cnlancehu
 ## License
 
 [Apache License 2.0](LICENSE).
+
+---
+
+Oxmark is maintained by [Cigalis](https://cigalis.fr).
