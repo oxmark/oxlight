@@ -185,12 +185,36 @@ OXLIGHT_CORPUS=<dir> cargo test --release --test corpus -- --nocapture
 
 ## Performance
 
-With the same grammars and theme, oxlight highlights Rust about 2 times
-faster than Shiki 4.6 in Node, and JavaScript about 1.1 times faster (the
-regex searches dominate there). syntect, with its own Sublime syntaxes, is
-slower than both on the same files. The
-[comparison](docs/performance.md#comparison-with-shiki-and-syntect) has the
-numbers and the commands to rerun it; the rest of `docs/performance.md`
+**Against Shiki.** With the same grammars and themes, so the same work and
+the same HTML, oxlight highlights 2.3 to 4.1 times faster than Shiki 4.6 in
+Node, except on JavaScript, where both spend their time in the same
+Oniguruma searches. Best of 15 runs, same machine (4 vCPU cloud container):
+
+| Input | oxlight (main) | Shiki 4.6, Node 22 | Speedup |
+| --- | ---: | ---: | ---: |
+| Rust, 201 KB, `github-dark` | 118 ms | 277 ms | **2.3×** |
+| Rust, 201 KB, `github-light` and `github-dark` | 134 ms | 549 ms | **4.1×** |
+| JSON, 341 KB | 58 ms | 149 ms | **2.6×** |
+| JavaScript, 48 KB | 84 ms | 97 ms | 1.15× |
+
+**Gains of the 2026-12-08 optimizations** (#23, #25 and #26). Same files,
+same HTML:
+
+| Input | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Rust, one theme | 133 ms | 118 ms | −12% (instructions −22%) |
+| Rust, two themes | 285 ms | 134 ms | **×2.1** |
+| JSON, one theme | 67 ms | 58 ms | −13% (instructions −17%) |
+| JavaScript, one theme | 100 ms | 84 ms | −16% (instructions −13%) |
+
+oxlight now searches with a patched Oniguruma that reuses its match stack,
+skips the per-search allocations of the `onig` crate, and tokenizes each
+theme on its own thread when the code is 8 KB or more. Before, JavaScript
+was slightly slower than Shiki; it is now 15% faster. syntect, with its own
+Sublime syntaxes, takes 346 ms on the Rust file and 88 ms on the JavaScript
+one. The [comparison](docs/performance.md#comparison-with-shiki-and-syntect)
+and the [2026-12-08 measurement](docs/performance.md#before-and-after-the-2026-12-08-optimizations)
+have the commands to rerun these tables; the rest of `docs/performance.md`
 tracks oxlight's own optimizations.
 
 ## Credits

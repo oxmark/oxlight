@@ -75,42 +75,45 @@ RUSTFLAGS="-C target-cpu=native" CARGO_PROFILE_BENCH_LTO=thin \
 `scripts/comparison` is a separate crate (outside the package and the
 workspace) that times code-to-HTML highlighting with oxlight and syntect on
 one file; `scripts/fixtures/bench-shiki.mjs` does the same with Shiki in
-Node. Both report the best of 15 runs after 3 warm-up runs.
+Node. Both report the best of 15 runs after 3 warm-up runs. A last argument
+`dual` renders `github-light` and `github-dark` together (oxlight and Shiki
+only).
 
 ```sh
-(cd scripts/comparison && cargo run --release -- <file> rust rs)
-(cd scripts/fixtures && npm install && node bench-shiki.mjs <file> rust)
+(cd scripts/comparison && cargo run --release -- <file> rust rs [dual])
+(cd scripts/fixtures && npm ci && node bench-shiki.mjs <file> rust [dual])
 ```
 
-oxlight and Shiki use the same grammars and theme (`tests/fixtures`,
-`github-dark`), so they do the same work and produce the same HTML. syntect
-uses its own Sublime syntaxes and `base16-ocean.dark`: a different grammar
-does different work, so its row is a direction only. It is built with the
-pure-Rust `fancy-regex` engine.
+oxlight and Shiki use the same grammars and themes (`tests/fixtures`), so
+they do the same work and produce the same HTML. syntect uses its own
+Sublime syntaxes and `base16-ocean.dark`: a different grammar does different
+work, so its row is a direction only. It is built with the pure-Rust
+`fancy-regex` engine.
+
+Inputs:
+
+- **Rust**: 201 KB, oxlight's `src/*.rs` and `src/*/*.rs` at `96672d3`,
+  concatenated.
+- **JSON**: 341 KB, the `rust`, `typescript`, `javascript` and `json`
+  grammars of `tests/fixtures/langs`, concatenated.
+- **JavaScript**: 48 KB, Shiki 4.6.0's `dist/*.mjs` (from
+  `scripts/fixtures/node_modules/shiki`), concatenated.
 
 Linux x86_64 cloud container (4 vCPU Xeon @ 2.30 GHz), Rust 1.97.0,
-Node 22.23, measured on 2026-12-03. Shared cloud hosts are noisy, so read the
-ratios.
+Node 22.23, measured on 2026-12-08 at `8a789c8`. Shared cloud hosts are
+noisy, so read the ratios. Two alternated sessions, averaged:
 
-**Rust**: 146 KB, the oxlight sources and tests concatenated.
+| Input | oxlight | Shiki 4.6 (Node, Oniguruma wasm) | syntect 5.3 (fancy-regex) | oxlight vs Shiki |
+| --- | ---: | ---: | ---: | ---: |
+| Rust, one theme | 118.0 ms | 276.7 ms | 346.3 ms | 2.3× |
+| Rust, two themes | 134.2 ms | 549.3 ms | — | 4.1× |
+| JSON, one theme | 58.1 ms | 148.9 ms | 71.8 ms | 2.6× |
+| JavaScript, one theme | 84.0 ms | 96.7 ms | 87.9 ms | 1.15× |
 
-| Engine | Time | Throughput |
-| --- | ---: | ---: |
-| oxlight | 105.9 ms | 1.4 MB/s |
-| Shiki 4.6 (Node, Oniguruma wasm) | 221.0 ms | 0.7 MB/s |
-| syntect 5.3 (fancy-regex) | 274.7 ms | 0.5 MB/s |
-
-**JavaScript**: 16 KB, the fixture generator scripts concatenated.
-
-| Engine | Time | Throughput |
-| --- | ---: | ---: |
-| oxlight | 34.3 ms | 0.5 MB/s |
-| Shiki 4.6 (Node, Oniguruma wasm) | 38.8 ms | 0.4 MB/s |
-| syntect 5.3 (fancy-regex) | 41.7 ms | 0.4 MB/s |
-
-oxlight is about 2.1 times faster than Shiki on Rust and 1.1 times on
-JavaScript, where the time goes almost entirely into Oniguruma searches, which
-both engines run (natively here, as WebAssembly in Shiki).
+On JavaScript, the time goes almost entirely into Oniguruma searches, which
+both engines run (natively here, as WebAssembly in Shiki). With two themes,
+Shiki tokenizes the code once per theme, one after the other; oxlight does
+the same work on one thread per theme.
 
 ## Experiment: Oniguruma RegSet (not retained)
 
@@ -287,3 +290,33 @@ Wall clock, two themes (`github-light`, `github-dark`), median of nine runs,
 
 Instructions per call with one theme (hashing only): Rust -0.7%, Python
 -0.2%, JSON -3.0%.
+
+## Before and after the 2026-12-08 optimizations
+
+The same tools on the revision before the day's pull requests (`96672d3`,
+before #23) and after them (`8a789c8`, #26), alternated, with
+`scripts/comparison/src/main.rs` from `main` copied into a worktree of the
+old revision so both builds run the same driver:
+
+```sh
+git worktree add --detach ../oxlight-before 96672d3
+cp scripts/comparison/src/main.rs ../oxlight-before/scripts/comparison/src/
+(cd ../oxlight-before/scripts/comparison && cargo run --release -- <file> rust rs [dual])
+(cd scripts/comparison && cargo run --release -- <file> rust rs [dual])
+```
+
+Best of 15 runs, two alternated sessions averaged, same inputs and machine as
+the comparison above. Instruction counts come from callgrind on a driver that
+renders the file once or three times, with `tokenize_time_limit = None`
+(oxmark's `scripts/stack_comparison` has that driver and its method).
+
+| Input | Before | After | Wall clock | Instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Rust, one theme | 133.4 ms | 118.0 ms | −12% | −21.8% |
+| Rust, two themes | 284.9 ms | 134.2 ms | ×2.12 | threads |
+| JSON, one theme | 66.7 ms | 58.1 ms | −13% | −16.8% |
+| JavaScript, one theme | 100.1 ms | 84.0 ms | −16% | −12.5% |
+
+The HTML is byte-for-byte identical before and after. Against Shiki, oxlight
+went from 2.1× to 2.3× on Rust, from 1.9× to 4.1× on Rust with two themes,
+from 2.2× to 2.6× on JSON, and from 0.97× (slower) to 1.15× on JavaScript.
