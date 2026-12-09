@@ -1,4 +1,9 @@
-# oxlight
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/oxmark/oxlight/main/.github/assets/banner-dark.png">
+    <img alt="oxlight" src="https://raw.githubusercontent.com/oxmark/oxlight/main/.github/assets/banner-light.png" width="100%">
+  </picture>
+</h1>
 
 Syntax highlighting with TextMate grammars and VS Code themes, in Rust.
 
