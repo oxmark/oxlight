@@ -10,7 +10,7 @@ use crate::grammar::{self, raw::RawGrammar, Grammar, GrammarLookup};
 use crate::language::Language;
 use crate::options::{HighlightOptions, MergeWhitespaces};
 use crate::theme::Theme;
-use crate::tokens::{self, TokensResult};
+use crate::tokens::{self, HighlightedCode, TokensResult};
 
 /// Holds languages and themes, and highlights code with them.
 ///
@@ -239,6 +239,19 @@ impl Highlighter {
         };
         let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
         Ok(crate::html::tokens_to_html(&result, options))
+    }
+
+    /// Highlights `code` to lines with their classes, like the `<pre>` that
+    /// [`code_to_html`](Self::code_to_html) renders (Shiki's `codeToHast`),
+    /// with the [transformers](HighlightOptions::transformers) applied, for
+    /// callers that write their own markup.
+    pub fn code_to_lines(&self, code: &str, options: &HighlightOptions) -> Result<HighlightedCode> {
+        let merge_whitespaces = match options.merge_whitespaces {
+            MergeWhitespaces::Auto => MergeWhitespaces::Merge,
+            mode => mode,
+        };
+        let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
+        Ok(crate::transformers::tokens_to_lines(result, options))
     }
 }
 

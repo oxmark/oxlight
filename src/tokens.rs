@@ -133,6 +133,41 @@ pub struct TokensResult {
     pub root_style: Option<String>,
 }
 
+/// The result of [`Highlighter::code_to_lines`](crate::Highlighter::code_to_lines):
+/// the lines of Shiki's `codeToHast` tree, after the
+/// [transformers](crate::HighlightOptions::transformers).
+#[derive(Clone, Debug)]
+pub struct HighlightedCode {
+    /// Classes of `<pre>`: `shiki`, the theme name(s), and the classes the
+    /// transformers add (`has-diff`, `has-focused`...).
+    pub class: String,
+    /// The lines left by the transformers, in order, separated by `\n`.
+    pub lines: Vec<HighlightedLine>,
+    /// Whether a `\n` follows the last line. Shiki keeps the line break
+    /// before a last line that a notation removed.
+    pub trailing_newline: bool,
+    /// Default foreground color (or CSS declarations, with multiple themes).
+    pub fg: String,
+    /// Default background color (or CSS declarations, with multiple themes).
+    pub bg: String,
+    /// Theme name(s), used as CSS classes.
+    pub theme_name: String,
+    /// Custom style of the root element, with multiple themes and no default color.
+    pub root_style: Option<String>,
+}
+
+/// One line of [`HighlightedCode`]: Shiki's `<span class="line">`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HighlightedLine {
+    /// Classes of the line: `line`, and those the transformers add
+    /// (`diff add`, `highlighted`, `focused`...).
+    pub class: String,
+    /// The tokens of the line, whitespace merged as in `codeToHast`. A
+    /// transformer may have removed or rewritten their text (a notation
+    /// comment), so `content` and `offset` may no longer match the input.
+    pub tokens: Vec<ThemedToken>,
+}
+
 /// Borrows token text and colors until the caller actually needs owned tokens.
 #[derive(Debug, Default)]
 pub(crate) struct Token<'a> {
@@ -145,6 +180,32 @@ pub(crate) struct Token<'a> {
 }
 
 impl Token<'_> {
+    /// An owned copy of the token, with `content` as its text.
+    pub fn to_themed(&self, content: String) -> ThemedToken {
+        ThemedToken {
+            content,
+            offset: self.offset,
+            color: self.color.map(str::to_owned),
+            bg_color: None,
+            font_style: self.font_style,
+            html_style: self.html_style.clone(),
+            scopes: self.scopes.clone(),
+        }
+    }
+
+    /// The owned token.
+    pub fn into_themed(self) -> ThemedToken {
+        ThemedToken {
+            content: self.content.to_owned(),
+            offset: self.offset,
+            color: self.color.map(str::to_owned),
+            bg_color: None,
+            font_style: self.font_style,
+            html_style: self.html_style,
+            scopes: self.scopes,
+        }
+    }
+
     fn is_decorated(&self) -> bool {
         self.font_style & (font_style::UNDERLINE | font_style::STRIKETHROUGH) != 0
     }
@@ -184,19 +245,7 @@ impl From<BorrowedTokens<'_>> for TokensResult {
             tokens: result
                 .tokens
                 .into_iter()
-                .map(|line| {
-                    line.into_iter()
-                        .map(|token| ThemedToken {
-                            content: token.content.to_owned(),
-                            offset: token.offset,
-                            color: token.color.map(str::to_owned),
-                            bg_color: None,
-                            font_style: token.font_style,
-                            html_style: token.html_style,
-                            scopes: token.scopes,
-                        })
-                        .collect()
-                })
+                .map(|line| line.into_iter().map(Token::into_themed).collect())
                 .collect(),
             fg: result.fg,
             bg: result.bg,
