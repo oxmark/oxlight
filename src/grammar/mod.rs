@@ -111,35 +111,44 @@ fn standard_token_type(scope: &str) -> u8 {
 // Scope stacks and the state stack
 // ---------------------------------------------------------------------------
 
-/// Port of `AttributedScopeStack`.
+/// Port of `AttributedScopeStack`, with the attributes of every theme the
+/// line is tokenized for: matching the grammar does not depend on the theme,
+/// so one pass serves all of them.
 #[derive(Debug)]
 pub(crate) struct AttributedScopeStack {
     scope_path: Rc<ScopeStack>,
+    /// Attributes for the first theme.
     attributes: TokenAttributes,
+    /// Attributes for the other themes, in order.
+    more_attributes: Box<[TokenAttributes]>,
 }
 
 impl AttributedScopeStack {
     fn create_root(
         scope_name: &str,
-        attributes: TokenAttributes,
-        theme: &TextMateTheme,
+        attributes: &[TokenAttributes],
+        themes: &[&TextMateTheme],
     ) -> Rc<Self> {
         let scope_path = Rc::new(ScopeStack {
             parent: None,
             scope_name: scope_name.to_string(),
         });
-        let style = theme.match_path(&scope_path);
-        let attributes = attributes.merge(standard_token_type(scope_name), style);
+        let token_type = standard_token_type(scope_name);
+        let mut merged = attributes
+            .iter()
+            .zip(themes)
+            .map(|(attributes, theme)| attributes.merge(token_type, theme.match_path(&scope_path)));
         Rc::new(Self {
+            attributes: merged.next().unwrap_or_default(),
+            more_attributes: merged.collect(),
             scope_path,
-            attributes,
         })
     }
 
     fn push_attributed(
         self: &Rc<Self>,
         scope_path: Option<&str>,
-        theme: &TextMateTheme,
+        themes: &[&TextMateTheme],
     ) -> Rc<Self> {
         let Some(scope_path) = scope_path else {
             return self.clone();
@@ -147,14 +156,43 @@ impl AttributedScopeStack {
         let mut result = self.clone();
         for scope in scope_path.split(' ') {
             let new_path = result.scope_path.push(scope);
-            let style = theme.match_path(&new_path);
-            let attributes = result.attributes.merge(standard_token_type(scope), style);
+            let token_type = standard_token_type(scope);
+            let attributes = result
+                .attributes
+                .merge(token_type, themes[0].match_path(&new_path));
+            // Keep the single-theme path free of iterator and allocation work.
+            let more_attributes = if result.more_attributes.is_empty() {
+                Box::default()
+            } else {
+                result
+                    .more_attributes
+                    .iter()
+                    .zip(&themes[1..])
+                    .map(|(attributes, theme)| {
+                        attributes.merge(token_type, theme.match_path(&new_path))
+                    })
+                    .collect()
+            };
             result = Rc::new(Self {
                 scope_path: new_path,
                 attributes,
+                more_attributes,
             });
         }
         result
+    }
+
+    /// The attributes for the theme at `index`.
+    fn attributes(&self, index: usize) -> TokenAttributes {
+        match index {
+            0 => self.attributes,
+            _ => self.more_attributes[index - 1],
+        }
+    }
+
+    /// Whether the attributes are the same for every theme.
+    fn same_attributes(&self, other: &Self) -> bool {
+        self.attributes == other.attributes && self.more_attributes == other.more_attributes
     }
 
     /// The scope names, outermost first.
@@ -279,8 +317,19 @@ pub(crate) struct RawToken {
     pub scopes: Option<Vec<String>>,
 }
 
+/// A token produced for several themes at once: its boundaries are those of
+/// every theme, before each theme merges the tokens it styles alike.
+struct SharedToken {
+    start: usize,
+    scopes: Rc<AttributedScopeStack>,
+}
+
 struct LineTokens<'a> {
-    tokens: &'a mut Vec<RawToken>,
+    /// The tokens of each theme. With one theme, they are produced directly.
+    per_theme: &'a mut [Vec<RawToken>],
+    /// The tokens shared by all themes, when there are several.
+    shared: &'a mut Vec<SharedToken>,
+    multiple_themes: bool,
     last_end: i64,
     with_scopes: bool,
 }
@@ -290,49 +339,103 @@ impl LineTokens<'_> {
         self.produce_from_scopes(&stack.content_name_scopes_list, end);
     }
 
-    fn produce_from_scopes(&mut self, scopes: &AttributedScopeStack, end: usize) {
+    fn produce_from_scopes(&mut self, scopes: &Rc<AttributedScopeStack>, end: usize) {
         let end = end as i64;
         if self.last_end >= end {
             return;
         }
+        let start = self.last_end.max(0) as usize;
+        self.last_end = end;
+        if self.multiple_themes {
+            // Merging tokens whose attributes are equal for every theme
+            // merges them for each theme; each theme merges the rest itself.
+            if !self.with_scopes {
+                if let Some(last) = self.shared.last() {
+                    if Rc::ptr_eq(&last.scopes, scopes) || last.scopes.same_attributes(scopes) {
+                        return;
+                    }
+                }
+            }
+            self.shared.push(SharedToken {
+                start,
+                scopes: scopes.clone(),
+            });
+            return;
+        }
         let attributes = scopes.attributes;
+        let tokens = &mut self.per_theme[0];
         if !self.with_scopes {
-            if let Some(last) = self.tokens.last() {
+            if let Some(last) = tokens.last() {
                 if last.attributes == attributes {
-                    self.last_end = end;
                     return;
                 }
             }
         }
-        self.tokens.push(RawToken {
-            start: self.last_end.max(0) as usize,
+        tokens.push(RawToken {
+            start,
             attributes,
-            scopes: self.with_scopes.then(|| {
-                scopes
-                    .scope_names()
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            }),
+            scopes: self.with_scopes.then(|| scope_names(scopes)),
         });
-        self.last_end = end;
     }
 
-    fn finish(mut self, stack: &StateStack, line_length: usize) {
-        if self
-            .tokens
-            .last()
-            .is_some_and(|t| t.start == line_length - 1)
-        {
-            self.tokens.pop();
+    /// Port of the end of `tokenizeLine`: drops a token on the line ending
+    /// and makes sure the line has a token. With several themes, first
+    /// derives the tokens of each theme from the shared ones.
+    fn finish(self, stack: &StateStack, line_length: usize) {
+        if !self.multiple_themes {
+            finish_tokens(
+                &mut self.per_theme[0],
+                stack,
+                0,
+                line_length,
+                self.with_scopes,
+            );
+            return;
         }
-        if self.tokens.is_empty() {
-            self.last_end = -1;
-            self.produce(stack, line_length);
-            if let Some(t) = self.tokens.last_mut() {
-                t.start = 0;
+        for (index, tokens) in self.per_theme.iter_mut().enumerate() {
+            tokens.clear();
+            for shared in self.shared.iter() {
+                let attributes = shared.scopes.attributes(index);
+                if !self.with_scopes && tokens.last().is_some_and(|t| t.attributes == attributes) {
+                    continue;
+                }
+                tokens.push(RawToken {
+                    start: shared.start,
+                    attributes,
+                    scopes: self.with_scopes.then(|| scope_names(&shared.scopes)),
+                });
             }
+            finish_tokens(tokens, stack, index, line_length, self.with_scopes);
         }
+    }
+}
+
+fn scope_names(scopes: &AttributedScopeStack) -> Vec<String> {
+    scopes
+        .scope_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+#[inline]
+fn finish_tokens(
+    tokens: &mut Vec<RawToken>,
+    stack: &StateStack,
+    theme: usize,
+    line_length: usize,
+    with_scopes: bool,
+) {
+    if tokens.last().is_some_and(|t| t.start == line_length - 1) {
+        tokens.pop();
+    }
+    if tokens.is_empty() {
+        let scopes = &stack.content_name_scopes_list;
+        tokens.push(RawToken {
+            start: 0,
+            attributes: scopes.attributes(theme),
+            scopes: with_scopes.then(|| scope_names(scopes)),
+        });
     }
 }
 
@@ -412,7 +515,9 @@ pub(crate) struct Grammar {
 pub(crate) struct LineScratch {
     line_id: usize,
     text: String,
-    pub tokens: Vec<RawToken>,
+    /// The tokens of the last line, one list per theme.
+    pub tokens: Vec<Vec<RawToken>>,
+    shared: Vec<SharedToken>,
     caches: RefCell<ScanCaches>,
     prefixes: RefCell<ScanCaches>,
 }
@@ -576,10 +681,12 @@ impl Grammar {
         set.scanner(allow_a, allow_g)
     }
 
-    /// Tokenizes one line (without its line ending).
+    /// Tokenizes one line (without its line ending) for one or more themes,
+    /// leaving the tokens of each theme in `scratch.tokens`. `themes` must be
+    /// the same for every line of a document.
     pub fn tokenize_line(
         &self,
-        theme: &TextMateTheme,
+        themes: &[&TextMateTheme],
         line: &str,
         prev: Option<&Rc<StateStack>>,
         time_limit: Option<std::time::Duration>,
@@ -590,25 +697,31 @@ impl Grammar {
         let (is_first_line, state) = match prev {
             Some(prev) => (false, prev.clone()),
             None => {
-                let defaults = theme.defaults();
-                let default_attributes = TokenAttributes::default().set(
-                    1,
-                    TOKEN_TYPE_NOT_SET,
-                    defaults.font_style,
-                    defaults.foreground_id,
-                    defaults.background_id,
-                );
+                let default_attributes: Vec<TokenAttributes> = themes
+                    .iter()
+                    .map(|theme| {
+                        let defaults = theme.defaults();
+                        TokenAttributes::default().set(
+                            1,
+                            TOKEN_TYPE_NOT_SET,
+                            defaults.font_style,
+                            defaults.foreground_id,
+                            defaults.background_id,
+                        )
+                    })
+                    .collect();
                 let root_scope = self.rule(self.root_id).get_name(None, None);
                 let scopes = match &root_scope {
                     Some(name) => {
-                        AttributedScopeStack::create_root(name, default_attributes, theme)
+                        AttributedScopeStack::create_root(name, &default_attributes, themes)
                     }
                     None => Rc::new(AttributedScopeStack {
                         scope_path: Rc::new(ScopeStack {
                             parent: None,
                             scope_name: "unknown".into(),
                         }),
-                        attributes: default_attributes,
+                        attributes: default_attributes[0],
+                        more_attributes: default_attributes[1..].into(),
                     }),
                 };
                 let state = Rc::new(StateStack {
@@ -630,7 +743,10 @@ impl Grammar {
         text.clear();
         text.push_str(line);
         text.push('\n');
-        scratch.tokens.clear();
+        scratch.tokens.resize_with(themes.len(), Vec::new);
+        scratch.tokens.truncate(themes.len());
+        scratch.tokens[0].clear();
+        scratch.shared.clear();
         // A line can need many scanners. Limit what we carry into the next line
         // so searches already made on the active line stay reusable.
         let prefixes = scratch.prefixes.get_mut();
@@ -641,13 +757,15 @@ impl Grammar {
             *caches = ScanCaches::default();
         }
         let mut tokens = LineTokens {
-            tokens: &mut scratch.tokens,
+            per_theme: &mut scratch.tokens,
+            shared: &mut scratch.shared,
+            multiple_themes: themes.len() > 1,
             last_end: 0,
             with_scopes,
         };
         let ctx = Ctx {
             grammar: self,
-            theme,
+            themes,
             line_id: scratch.line_id,
             line_length: text.len(),
             deadline: time_limit
@@ -665,7 +783,7 @@ impl Grammar {
 
 struct Ctx<'a> {
     grammar: &'a Grammar,
-    theme: &'a TextMateTheme,
+    themes: &'a [&'a TextMateTheme],
     line_id: usize,
     line_length: usize,
     deadline: Option<Instant>,
@@ -810,7 +928,7 @@ impl Ctx<'_> {
                 let scope_name = rule.get_name(Some(line), Some(&captures));
                 let name_scopes_list = stack
                     .content_name_scopes_list
-                    .push_attributed(scope_name.as_deref(), self.theme);
+                    .push_attributed(scope_name.as_deref(), self.themes);
                 stack = stack.push(
                     r.rule_id,
                     line_pos as i64,
@@ -839,7 +957,7 @@ impl Ctx<'_> {
                         anchor_position = c0.end as i64;
                         let content_name = rule.get_content_name(line, &captures);
                         let content_list =
-                            name_scopes_list.push_attributed(content_name.as_deref(), self.theme);
+                            name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
                         stack = stack.with_content_name_scopes_list(content_list);
                         if end.has_back_references {
                             stack =
@@ -869,7 +987,7 @@ impl Ctx<'_> {
                         anchor_position = c0.end as i64;
                         let content_name = rule.get_content_name(line, &captures);
                         let content_list =
-                            name_scopes_list.push_attributed(content_name.as_deref(), self.theme);
+                            name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
                         stack = stack.with_content_name_scopes_list(content_list);
                         if while_.has_back_references {
                             stack = stack
@@ -1128,10 +1246,10 @@ impl Ctx<'_> {
                 let scope_name = capture_rule.get_name(Some(line), Some(capture_indices));
                 let name_scopes_list = stack
                     .content_name_scopes_list
-                    .push_attributed(scope_name.as_deref(), self.theme);
+                    .push_attributed(scope_name.as_deref(), self.themes);
                 let content_name = capture_rule.get_content_name(line, capture_indices);
                 let content_list =
-                    name_scopes_list.push_attributed(content_name.as_deref(), self.theme);
+                    name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
                 let stack_clone = stack.push(
                     retokenize_with,
                     capture.start as i64,
@@ -1158,7 +1276,7 @@ impl Ctx<'_> {
                     Some((scopes, _)) => scopes.clone(),
                     None => stack.content_name_scopes_list.clone(),
                 };
-                let scopes = base.push_attributed(Some(&name), self.theme);
+                let scopes = base.push_attributed(Some(&name), self.themes);
                 local_stack.push((scopes, capture.end));
             }
         }
@@ -1202,12 +1320,12 @@ mod tests {
         let theme = &highlighter.theme("test").unwrap().textmate;
         let mut scratch = LineScratch::default();
 
-        let state = grammar.tokenize_line(theme, "x x", None, None, false, &mut scratch);
+        let state = grammar.tokenize_line(&[theme], "x x", None, None, false, &mut scratch);
         assert_eq!(scratch.caches.get_mut().len(), MAX_LINE_SCANNER_CACHES + 1);
 
         // A zero deadline leaves the cache untouched by searches on the next line.
         grammar.tokenize_line(
-            theme,
+            &[theme],
             "x",
             Some(&state),
             Some(std::time::Duration::ZERO),
