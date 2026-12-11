@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.3](https://github.com/oxmark/oxlight/compare/v0.1.2...v0.1.3) (2026-12-11)
+
+
+### Features
+
+* expose transformed lines with code_to_lines and transformer names ([#31](https://github.com/oxmark/oxlight/issues/31)) ([5171a46](https://github.com/oxmark/oxlight/commit/5171a46c6f38c26db8216930622f5fdd7096a007))
+
+
+### Bug Fixes
+
+* ignore the tokenize time limit on wasm32-unknown-unknown ([#29](https://github.com/oxmark/oxlight/issues/29)) ([560c84e](https://github.com/oxmark/oxlight/commit/560c84efdce41ec94ead8ccc4e272a521ac0bd22))
+
 ## [0.1.2](https://github.com/oxmark/oxlight/compare/v0.1.1...v0.1.2) (2026-12-09)
 
 
