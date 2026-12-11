@@ -2,11 +2,11 @@
 
 ## Project Structure
 
-Oxlight is a Rust library for syntax highlighting with TextMate grammars and VS Code themes. `src/lib.rs` defines the public API through re-exports. `src/highlighter.rs` coordinates highlighting, `src/grammar/` handles grammar compilation and tokenization, and `src/regex.rs` implements the scanner on top of `src/onig.rs`, the bindings to the patched Oniguruma vendored in `oniguruma/` (see its README). Theme matching, token processing, and HTML rendering live in `src/theme.rs`, `src/tokens.rs`, and `src/html.rs`. The runnable example is in `examples/highlight.rs`. Test assets live in `tests/fixtures/` and their generators in `scripts/fixtures/`.
+Oxlight is a Rust library for syntax highlighting with TextMate grammars and VS Code themes. `src/lib.rs` defines the public API through re-exports. `src/highlighter.rs` coordinates highlighting, `src/grammar/` handles grammar compilation and tokenization, and `src/regex.rs` implements the scanner on top of [ferroni](https://crates.io/crates/ferroni)'s multi-pattern `Scanner` (a pure Rust Oniguruma port), and `src/onig.rs` wraps ferroni's `Regex` for the transformers. Theme matching, token processing, and HTML rendering live in `src/theme.rs`, `src/tokens.rs`, and `src/html.rs`. The runnable example is in `examples/highlight.rs`. Test assets live in `tests/fixtures/` and their generators in `scripts/fixtures/`.
 
 ## Build and Development
 
-- `cargo build` builds the library. Keep changes compatible with Rust 1.82, the minimum supported version.
+- `cargo build` builds the library. Keep changes compatible with Rust 1.94, the minimum supported version.
 - `cargo run --example highlight -- <language.json> <theme.json> <lang> <file>` prints highlighted HTML. Pass additional grammar JSON paths before the theme for embedded languages.
 - `cargo fmt --all --check` checks formatting. `cargo clippy --all-targets -- -D warnings` runs the CI lint check.
 - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` builds the public API documentation as CI does.

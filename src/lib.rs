@@ -22,7 +22,8 @@
 //! ```
 //!
 //! The tokenizer is a port of
-//! [vscode-textmate](https://github.com/microsoft/vscode-textmate) and uses
+//! [vscode-textmate](https://github.com/microsoft/vscode-textmate). It runs
+//! on [ferroni](https://crates.io/crates/ferroni), a pure Rust port of
 //! [Oniguruma](https://github.com/kkos/oniguruma), the regex engine that
 //! TextMate grammars are written for.
 

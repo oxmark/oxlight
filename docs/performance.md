@@ -348,3 +348,58 @@ renders the file once or three times, with `tokenize_time_limit = None`
 The HTML is byte-for-byte identical before and after. Against Shiki, oxlight
 went from 2.1× to 2.3× on Rust, from 1.9× to 4.1× on Rust with two themes,
 from 2.2× to 2.6× on JSON, and from 0.97× (slower) to 1.15× on JavaScript.
+
+## ferroni's scanner (2026-12-11)
+
+oxlight now runs on [ferroni](https://crates.io/crates/ferroni) 2.9, a pure
+Rust, line-by-line port of Oniguruma 6.9, instead of the vendored C
+Oniguruma. The earlier sections describe the C engine and its patches, which
+are gone with it (`oniguruma/`, `build.rs`, the C compiler requirement).
+
+Each compiled rule (a `ScannerSet` variant) owns a `regex::Scanner` that
+hands all its patterns to one `ferroni::Scanner`:
+
+- ferroni compiles the patterns once and builds a multi-pattern DFA
+  prefilter over them (regex-automata), so most start positions are skipped
+  without running the backtracking matcher.
+- `find_next_match_with_id` caches each pattern's last match per line id;
+  oxlight gives every tokenized line a process-unique id
+  (`regex::next_text_id`), so the cache never mixes two lines.
+- `ferroni::Scanner` needs `&mut self`. A rule keeps a pool of scanners; a
+  line borrows one and returns it when its scan cache drops, so threads that
+  tokenize the same grammar never search under a shared lock.
+- A grammar shares one `ScannerPatternCache` among its rules, so a pattern
+  that appears in several rules is parsed once.
+- The prefilter of #34 still runs first: a rule none of whose patterns can
+  match the line is skipped without touching ferroni, and a rule made of one
+  literal uses `str::find`.
+- A pattern ferroni cannot compile is replaced by `(?!)`, so it never
+  matches, as before.
+
+The transformers' single regexes (`src/onig.rs`) use `ferroni::Regex`.
+
+Measured on 2026-12-11 against `3caaef4` (Oniguruma with #33 to #35), same
+container, Rust 1.97, with `scripts/comparison` built in a worktree of each
+revision on the inputs of [the comparison](#comparison-with-shiki-and-syntect)
+(the Rust input is now 267 KB). Best of 15 runs, two alternated sessions
+averaged:
+
+| Input | Oniguruma | ferroni | Change | Shiki 4.6 |
+| --- | ---: | ---: | ---: | ---: |
+| Rust, one theme | 82.8 ms | 42.4 ms | ×2.0 | 371 ms |
+| Rust, two themes | 108.4 ms | 59.9 ms | ×1.8 | 780 ms |
+| JSON, one theme | 67.0 ms | 31.9 ms | ×2.1 | 163 ms |
+| JavaScript, one theme | 69.8 ms | 15.1 ms | ×4.6 | 103 ms |
+
+On a corpus of 200 files in 17 languages (2.5 MB, bundled grammars, one
+theme, 4 threads), a first pass that also compiles the grammars went from
+4.50 s to 1.45 s and a warm pass from 3.24 s to 0.50 s, with the same hash of
+all the HTML. Per language, warm: JavaScript 1113 → 56 ms, CSS 523 → 20 ms,
+TypeScript 104 → 53 ms, Rust 124 → 46 ms.
+
+Before this change, a study plugged ferroni into the old per-pattern loop and
+compared it with Oniguruma on 5.2 million searches of that corpus: no
+divergence. In WebAssembly (oxmark-js), the same corpus went from 2.48 s to
+0.21 s warm. Compiling a rule now costs more than with Oniguruma, mostly to
+build the prefilter automata; on that corpus the first pass is still three
+times faster.
