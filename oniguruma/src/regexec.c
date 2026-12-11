@@ -164,6 +164,10 @@ onig_set_callout_user_data_of_match_param(OnigMatchParam* param, void* user_data
 }
 
 
+/* oxlight patch: a set of capture groups below MEM_DIRTY_BITS_NUM. */
+typedef unsigned long long MemDirtyBits;
+#define MEM_DIRTY_BITS_NUM  ((int )(sizeof(MemDirtyBits) * 8))
+
 typedef struct {
   void* stack_p;
   int   stack_n;
@@ -188,6 +192,12 @@ typedef struct {
 #ifdef USE_SKIP_SEARCH
   UChar* skip_search;
 #endif
+  /* oxlight patch: the capture slots that the last match_at() call wrote,
+     which the next call must reset (see MEM_DIRTY). */
+  int            mem_dirty_all;
+  MemDirtyBits   mem_dirty_bits;
+  int            mem_dirty_lo;
+  int            mem_dirty_hi;
 } MatchArg;
 
 
@@ -1284,6 +1294,7 @@ struct OnigCalloutArgsStruct {
   (msa).mp = mpv;\
   (msa).best_len = ONIG_MISMATCH;\
   (msa).ptr_num  = PTR_NUM_SIZE(reg);\
+  (msa).mem_dirty_all = 1; /* oxlight patch */\
   (msa).skip_search = (UChar* )(arg_start);\
 } while(0)
 #else
@@ -1298,6 +1309,7 @@ struct OnigCalloutArgsStruct {
   (msa).mp = mpv;\
   (msa).best_len = ONIG_MISMATCH;\
   (msa).ptr_num  = PTR_NUM_SIZE(reg);\
+  (msa).mem_dirty_all = 1; /* oxlight patch */\
 } while(0)
 #endif
 #else
@@ -1312,6 +1324,7 @@ struct OnigCalloutArgsStruct {
   SUBEXP_CALL_IN_MATCH_ARG_INIT(msa,mpv)\
   (msa).mp = mpv;\
   (msa).ptr_num  = PTR_NUM_SIZE(reg);\
+  (msa).mem_dirty_all = 1; /* oxlight patch */\
   (msa).skip_search = (UChar* )(arg_start);\
 } while(0)
 #else
@@ -1325,6 +1338,7 @@ struct OnigCalloutArgsStruct {
   SUBEXP_CALL_IN_MATCH_ARG_INIT(msa,mpv)\
   (msa).mp = mpv;\
   (msa).ptr_num  = PTR_NUM_SIZE(reg);\
+  (msa).mem_dirty_all = 1; /* oxlight patch */\
 } while(0)
 #endif
 #endif
@@ -2896,6 +2910,49 @@ typedef struct {
 #define MATCH_DEBUG_OUT(offset)
 #endif
 
+/* oxlight patch: record that the capture slots of group `mem` are about to be
+   written, in a bit set for the groups below MEM_DIRTY_BITS_NUM and as a range
+   for the others. Every write to mem_start_stk/mem_end_stk in match_at() is
+   made by an opcode below that calls this, except the pops that restore a
+   slot to the value it had earlier in the same call. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MEM_DIRTY_IN_BITS(mem)  __builtin_expect((mem) < MEM_DIRTY_BITS_NUM, 1)
+#else
+#define MEM_DIRTY_IN_BITS(mem)  ((mem) < MEM_DIRTY_BITS_NUM)
+#endif
+
+#define MEM_DIRTY(mem) do {\
+  if (MEM_DIRTY_IN_BITS(mem))\
+    mem_dirty_bits |= (MemDirtyBits )1 << (mem);\
+  else {\
+    if ((mem) < mem_dirty_lo) mem_dirty_lo = (mem);\
+    if ((mem) > mem_dirty_hi) mem_dirty_hi = (mem);\
+  }\
+} while(0)
+
+/* oxlight patch: reset the capture slots of the groups in `bits`, one at a
+   time: a loop over a range would become a memset() call, which costs more
+   than the few stores needed here. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MEM_DIRTY_BITS_RESET(bits) do {\
+  MemDirtyBits b_ = (bits);\
+  while (b_ != 0) {\
+    int m_ = __builtin_ctzll(b_);\
+    mem_start_stk[m_].i = mem_end_stk[m_].i = INVALID_STACK_INDEX;\
+    b_ &= b_ - 1;\
+  }\
+} while(0)
+#else
+#define MEM_DIRTY_BITS_RESET(bits) do {\
+  MemDirtyBits b_ = (bits);\
+  int m_;\
+  for (m_ = 0; b_ != 0; m_++, b_ >>= 1) {\
+    if ((b_ & 1) != 0)\
+      mem_start_stk[m_].i = mem_end_stk[m_].i = INVALID_STACK_INDEX;\
+  }\
+} while(0)
+#endif
+
 #define MATCH_AT_ERROR_RETURN(err_code) do {\
   best_len = err_code; goto match_at_end;\
 } while(0)
@@ -3041,6 +3098,8 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
   StackType *stk_base, *stk, *stk_end;
   StackType *stkp; /* used as any purpose. */
   StkPtrType *mem_start_stk, *mem_end_stk;
+  MemDirtyBits mem_dirty_bits;    /* oxlight patch */
+  int mem_dirty_lo, mem_dirty_hi; /* oxlight patch */
   UChar* keep;
   OnigRegion* region;
 
@@ -3111,9 +3170,28 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
   num_mem = reg->num_mem;
   STACK_INIT(INIT_MATCH_STACK_SIZE);
   UPDATE_FOR_STACK_REALLOC;
-  for (i = 1; i <= num_mem; i++) {
-    mem_start_stk[i].i = mem_end_stk[i].i = INVALID_STACK_INDEX;
+  /* oxlight patch: the capture slots live at the head of the stack, which
+     msa keeps from one call to the next. Upstream resets all of them on every
+     call, that is at every start position that a search tries. After a call
+     that reached match_at_end, only the slots that it wrote can differ from
+     INVALID_STACK_INDEX (the pops only restore values from the same call):
+     reset those. Until this call reaches match_at_end, the next one resets
+     them all. */
+  if (msa->mem_dirty_all != 0) {
+    for (i = 1; i <= num_mem; i++) {
+      mem_start_stk[i].i = mem_end_stk[i].i = INVALID_STACK_INDEX;
+    }
   }
+  else {
+    MEM_DIRTY_BITS_RESET(msa->mem_dirty_bits);
+    for (i = msa->mem_dirty_lo; i <= msa->mem_dirty_hi; i++) {
+      mem_start_stk[i].i = mem_end_stk[i].i = INVALID_STACK_INDEX;
+    }
+  }
+  msa->mem_dirty_all = 1;
+  mem_dirty_bits = 0;
+  mem_dirty_lo = num_mem + 1;
+  mem_dirty_hi = 0;
 
 #ifdef ONIG_DEBUG_MATCH
   fprintf(DBGFP, "match_at: str: %p, end: %p, start: %p\n", str, end, sstart);
@@ -3851,24 +3929,28 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
 
     CASE_OP(MEM_START_PUSH)
       mem = p->memory_start.num;
+      MEM_DIRTY(mem); /* oxlight patch */
       STACK_PUSH_MEM_START(mem, s);
       INC_OP;
       JUMP_OUT;
 
     CASE_OP(MEM_START)
       mem = p->memory_start.num;
+      MEM_DIRTY(mem); /* oxlight patch */
       mem_start_stk[mem].s = s;
       INC_OP;
       JUMP_OUT;
 
     CASE_OP(MEM_END_PUSH)
       mem = p->memory_end.num;
+      MEM_DIRTY(mem); /* oxlight patch */
       STACK_PUSH_MEM_END(mem, s);
       INC_OP;
       JUMP_OUT;
 
     CASE_OP(MEM_END)
       mem = p->memory_end.num;
+      MEM_DIRTY(mem); /* oxlight patch */
       mem_end_stk[mem].s = s;
       INC_OP;
       JUMP_OUT;
@@ -3879,6 +3961,7 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
         StackIndex si;
 
         mem = p->memory_end.num;
+        MEM_DIRTY(mem); /* oxlight patch */
         STACK_GET_MEM_START(mem, stkp); /* should be before push mem-end. */
         si = GET_STACK_INDEX(stkp);
         STACK_PUSH_MEM_END(mem, s);
@@ -3889,6 +3972,7 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
 
     CASE_OP(MEM_END_REC)
       mem = p->memory_end.num;
+      MEM_DIRTY(mem); /* oxlight patch */
       mem_end_stk[mem].s = s;
       STACK_GET_MEM_START(mem, stkp);
 
@@ -4548,6 +4632,12 @@ match_at(regex_t* reg, const UChar* str, const UChar* end,
 #endif
 
   STACK_SAVE(msa, is_alloca, alloc_base);
+
+  /* oxlight patch: see the reset after STACK_INIT. */
+  msa->mem_dirty_all  = 0;
+  msa->mem_dirty_bits = mem_dirty_bits;
+  msa->mem_dirty_lo   = mem_dirty_lo;
+  msa->mem_dirty_hi   = mem_dirty_hi;
   return best_len;
 }
 
