@@ -8,7 +8,7 @@ use crate::highlighter::{is_plain_lang, Highlighter};
 use crate::options::{
     ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection,
 };
-use crate::theme::{font_style, Theme};
+use crate::theme::{font_style, TextMateTheme, Theme};
 
 /// A token with its resolved style.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -274,68 +274,79 @@ fn split_lines(code: &str) -> impl Iterator<Item = (&str, usize)> {
 /// Tokens, line by line.
 type Lines<'a> = Vec<Vec<Token<'a>>>;
 
-/// Tokenizes with one theme. Port of `codeToTokensBase` / `_tokenizeWithTheme`.
-fn tokenize_with_theme<'a>(
+/// Tokenizes for one or more themes. Port of `codeToTokensBase` /
+/// `_tokenizeWithTheme`, run once per theme in Shiki. Matching the grammar
+/// does not depend on the theme, so oxlight runs it once and styles the
+/// tokens of every theme from the scopes; each theme still gets its own
+/// token boundaries, as with separate runs.
+fn tokenize_with_themes<'a>(
     highlighter: &Highlighter,
     code: &'a str,
     lang: &str,
-    theme: &'a Theme,
+    themes: &[&'a Theme],
     options: &'a HighlightOptions,
-) -> Result<Lines<'a>> {
+) -> Result<Vec<Lines<'a>>> {
     let lang = highlighter.resolve_alias(lang);
     if is_plain_lang(lang) {
-        return Ok(plain_tokens(code));
+        return Ok(themes.iter().map(|_| plain_tokens(code)).collect());
     }
     let grammar = highlighter.grammar(lang)?;
-    let tm = &theme.textmate;
+    let tms: Vec<&TextMateTheme> = themes.iter().map(|theme| &theme.textmate).collect();
     let mut state: Option<Rc<StateStack>> = None;
     let mut scratch = LineScratch::default();
-    let mut out = Vec::new();
+    let mut out: Vec<Lines<'a>> = themes.iter().map(|_| Vec::new()).collect();
     for (line, line_offset) in split_lines(code) {
         if line.is_empty() {
-            out.push(Vec::new());
+            for lines in &mut out {
+                lines.push(Vec::new());
+            }
             continue;
         }
         if options.tokenize_max_line_length > 0
             && line.encode_utf16().count() >= options.tokenize_max_line_length
         {
-            out.push(vec![Token {
-                content: line,
-                offset: line_offset,
-                color: Some(""),
-                ..Default::default()
-            }]);
+            for lines in &mut out {
+                lines.push(vec![Token {
+                    content: line,
+                    offset: line_offset,
+                    color: Some(""),
+                    ..Default::default()
+                }]);
+            }
             continue;
         }
         state = Some(grammar.tokenize_line(
-            tm,
+            &tms,
             line,
             state.as_ref(),
             options.tokenize_time_limit,
             options.include_scopes,
             &mut scratch,
         ));
-        let mut tokens = Vec::with_capacity(scratch.tokens.len());
-        let mut raw = scratch.tokens.drain(..).peekable();
-        while let Some(token) = raw.next() {
-            let start = token.start;
-            // A token can end beyond the line when the grammar matched the
-            // line ending, which is not part of the line here.
-            let end = raw.peek().map_or(line.len(), |t| t.start.min(line.len()));
-            if start >= end {
-                continue;
+        for ((lines, theme), raw) in out.iter_mut().zip(themes).zip(&mut scratch.tokens) {
+            let mut tokens = Vec::with_capacity(raw.len());
+            let mut raw = raw.drain(..).peekable();
+            while let Some(token) = raw.next() {
+                let start = token.start;
+                // A token can end beyond the line when the grammar matched the
+                // line ending, which is not part of the line here.
+                let end = raw.peek().map_or(line.len(), |t| t.start.min(line.len()));
+                if start >= end {
+                    continue;
+                }
+                let color =
+                    theme.token_color(token.attributes.foreground, &options.color_replacements);
+                tokens.push(Token {
+                    content: &line[start..end],
+                    offset: line_offset + start,
+                    color,
+                    font_style: token.attributes.font_style,
+                    scopes: token.scopes,
+                    ..Default::default()
+                });
             }
-            let color = theme.token_color(token.attributes.foreground, &options.color_replacements);
-            tokens.push(Token {
-                content: &line[start..end],
-                offset: line_offset + start,
-                color,
-                font_style: token.attributes.font_style,
-                scopes: token.scopes,
-                ..Default::default()
-            });
+            lines.push(tokens);
         }
-        out.push(tokens);
     }
     Ok(out)
 }
@@ -364,7 +375,9 @@ pub(crate) fn code_to_tokens<'a>(
             let theme = highlighter
                 .theme(name)
                 .ok_or_else(|| Error::UnknownTheme(name.clone()))?;
-            let tokens = tokenize_with_theme(highlighter, code, &options.lang, theme, options)?;
+            let tokens = tokenize_with_themes(highlighter, code, &options.lang, &[theme], options)?
+                .pop()
+                .expect("one theme");
             BorrowedTokens {
                 tokens,
                 fg: theme
@@ -401,63 +414,6 @@ pub(crate) fn code_to_tokens<'a>(
         result.tokens = merge_adjacent_styled_tokens(result.tokens, code);
     }
     Ok(result)
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Below this many bytes of code, themes are tokenized one after the other:
-/// starting a thread would cost more than it saves.
-const PARALLEL_MIN_BYTES: usize = 8 * 1024;
-
-/// Tokenizes `code` once per theme. Each theme is an independent pass over
-/// the grammar, so with enough code and CPUs the passes run on their own
-/// threads; the result is the same either way.
-fn tokenize_per_theme<'a>(
-    highlighter: &Highlighter,
-    code: &'a str,
-    options: &'a HighlightOptions,
-    themes: &[&'a Theme],
-) -> Result<Vec<Lines<'a>>> {
-    tokenize_per_theme_from(highlighter, code, options, themes, PARALLEL_MIN_BYTES)
-}
-
-fn tokenize_per_theme_from<'a>(
-    highlighter: &Highlighter,
-    code: &'a str,
-    options: &'a HighlightOptions,
-    themes: &[&'a Theme],
-    min_bytes: usize,
-) -> Result<Vec<Lines<'a>>> {
-    let tokenize =
-        |theme: &'a Theme| tokenize_with_theme(highlighter, code, &options.lang, theme, options);
-    // `available_parallelism` reads cgroup files on Linux: ask once.
-    static CPUS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let cpus = *CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-    if themes.len() < 2 || cpus < 2 || code.len() < min_bytes {
-        return themes.iter().map(|theme| tokenize(theme)).collect();
-    }
-    std::thread::scope(|scope| {
-        // The calling thread takes the first theme and every theme past the
-        // number of CPUs.
-        let spawned: Vec<_> = themes[1..cpus.min(themes.len())]
-            .iter()
-            .map(|&theme| scope.spawn(move || tokenize(theme)))
-            .collect();
-        let mut out = Vec::with_capacity(themes.len());
-        out.push(tokenize(themes[0]));
-        let rest: Vec<_> = themes[cpus.min(themes.len())..]
-            .iter()
-            .map(|theme| tokenize(theme))
-            .collect();
-        for handle in spawned {
-            out.push(
-                handle
-                    .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            );
-        }
-        out.extend(rest);
-        out.into_iter().collect()
-    })
 }
 
 fn multi_theme_tokens<'a>(
@@ -498,7 +454,7 @@ fn multi_theme_tokens<'a>(
                 .ok_or_else(|| Error::UnknownTheme(name.clone()))
         })
         .collect::<Result<_>>()?;
-    let per_theme = tokenize_per_theme(highlighter, code, options, &resolved)?;
+    let per_theme = tokenize_with_themes(highlighter, code, &options.lang, &resolved, options)?;
     let order: Vec<&str> = sorted.iter().map(|(c, _)| c.as_str()).collect();
     let tokens = sync_themes_tokenization(&per_theme, |variants| {
         flat_token_variants(variants, &order, prefix, default_color, rendering)
@@ -810,7 +766,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn themes_tokenized_on_threads_match_serial() {
+    fn themes_tokenized_together_match_separate_runs() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
         let mut h = Highlighter::new();
         let read = |p: String| std::fs::read_to_string(p).unwrap();
@@ -825,11 +781,22 @@ mod tests {
             .collect();
         let themes: Vec<&Theme> = names.iter().map(|n| h.theme(n).unwrap()).collect();
         let code = include_str!("tokens.rs");
-        let options = HighlightOptions::new("rust", &names[0]);
-        let parallel = tokenize_per_theme_from(&h, code, &options, &themes, 0).unwrap();
-        let serial = tokenize_per_theme_from(&h, code, &options, &themes, usize::MAX).unwrap();
-        assert_eq!(parallel.len(), 3);
-        assert_eq!(format!("{parallel:?}"), format!("{serial:?}"));
+        for include_scopes in [false, true] {
+            let mut options = HighlightOptions::new("rust", &names[0]);
+            options.include_scopes = include_scopes;
+            let together = tokenize_with_themes(&h, code, "rust", &themes, &options).unwrap();
+            let separate: Vec<_> = themes
+                .iter()
+                .map(|&theme| {
+                    tokenize_with_themes(&h, code, "rust", &[theme], &options)
+                        .unwrap()
+                        .pop()
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(together.len(), 3);
+            assert_eq!(format!("{together:?}"), format!("{separate:?}"));
+        }
     }
 
     #[test]

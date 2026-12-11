@@ -112,8 +112,9 @@ noisy, so read the ratios. Two alternated sessions, averaged:
 
 On JavaScript, the time goes almost entirely into Oniguruma searches, which
 both engines run (natively here, as WebAssembly in Shiki). With two themes,
-Shiki tokenizes the code once per theme, one after the other; oxlight does
-the same work on one thread per theme.
+Shiki tokenizes the code once per theme, one after the other; oxlight did
+the same work on one thread per theme at the time, and now matches the grammar
+once for all themes (see [One pass for all themes](#one-pass-for-all-themes-2026-12-11)).
 
 ## Experiment: Oniguruma RegSet (not retained)
 
@@ -290,6 +291,33 @@ Wall clock, two themes (`github-light`, `github-dark`), median of nine runs,
 
 Instructions per call with one theme (hashing only): Rust -0.7%, Python
 -0.2%, JSON -3.0%.
+
+## One pass for all themes (2026-12-11)
+
+With several themes, the grammar was run once per theme. Which rules match
+and the state stack do not depend on the theme; only the token attributes
+(foreground, font style) do, and those come from the scope path. Each scope
+stack node now carries the attributes of every theme, computed when the node
+is pushed, and the line is tokenized once. Each theme then merges the tokens
+it styles alike, exactly as its own pass would have, so every theme keeps its
+own token boundaries before `syncThemesTokenization` re-aligns them. The
+threaded per-theme path is gone.
+
+Measured on `code.md` (290 KB of TypeScript in fenced blocks), `github-light`
+and `github-dark`, instructions per iteration from callgrind
+((Ir with 3 iterations − Ir with 1) / 2), and wall clock with `taskset -c 0`
+(median of five alternating runs of 15 iterations):
+
+| Themes | Ir before | Ir after | Change | Wall before | Wall after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One | 1,758 M | 1,760 M | +0.1% | 126.0 ms | 128.1 ms |
+| Two | 3,603 M | 1,915 M | −46.9% | 256.2 ms | 144.1 ms |
+
+Two themes now cost 1.09× one theme. Without `taskset` (4 CPUs), the old
+threaded path took 206 ms and the single pass 144 ms. HTML and tokens are
+byte-identical on 3,709 files (READMEs, fenced blocks and source files in
+dozens of languages) with one to four themes, `include_scopes`, color
+replacements, whitespace and same-style merges.
 
 ## Before and after the 2026-12-08 optimizations
 

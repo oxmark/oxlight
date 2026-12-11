@@ -231,7 +231,8 @@ same HTML:
 
 oxlight now searches with a patched Oniguruma that reuses its match stack,
 skips the per-search allocations of the `onig` crate, and tokenizes each
-theme on its own thread when the code is 8 KB or more. Before, JavaScript
+theme on its own thread when the code is 8 KB or more (since replaced by a
+single pass for all themes). Before, JavaScript
 was slightly slower than Shiki; it is now 15% faster. syntect, with its own
 Sublime syntaxes, takes 346 ms on the Rust file and 88 ms on the JavaScript
 one. The [comparison](docs/performance.md#comparison-with-shiki-and-syntect)
