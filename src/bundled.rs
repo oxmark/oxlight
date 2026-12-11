@@ -114,6 +114,15 @@ impl BundledGrammars {
             .map_err(|message| invalid(format!("{}: {message}", grammar.name)))
     }
 
+    /// The JSON of every grammar, for tests over all of them.
+    #[cfg(test)]
+    pub fn raw_json(&self) -> impl Iterator<Item = String> + '_ {
+        self.grammars.iter().map(|grammar| {
+            let json = decompress_to_vec_zlib(&self.data[grammar.start..grammar.end]).unwrap();
+            String::from_utf8(json).unwrap()
+        })
+    }
+
     pub fn loaded_names(&self) -> impl Iterator<Item = &str> {
         self.grammars.iter().filter_map(|grammar| {
             matches!(grammar.language.get(), Some(Ok(_))).then_some(grammar.name.as_str())

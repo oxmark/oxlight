@@ -34,6 +34,8 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 Shiki (https://github.com/shikijs/shiki)
 Ported in src/tokens.rs, src/html.rs and the theme normalization of src/theme.rs.
+The scanner prefilter of src/prefilter.rs follows the one of
+@shikijs/engine-javascript, adapted to Oniguruma syntax.
 
 MIT License
 
