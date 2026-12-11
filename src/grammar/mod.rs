@@ -23,6 +23,7 @@ use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
 use std::cell::{Cell, RefCell};
 
+use crate::prefilter::CharMask;
 use crate::regex::{CaptureIndex, ScanCache, Scanner};
 use crate::theme::{ScopeStack, StyleAttributes, TextMateTheme, FONT_STYLE_NOT_SET};
 
@@ -650,6 +651,7 @@ impl Grammar {
             theme,
             line_id: scratch.line_id,
             line_length: text.len(),
+            chars: CharMask::of(text),
             deadline: time_limit
                 .filter(|_| HAS_CLOCK)
                 .and_then(|d| Instant::now().checked_add(d)),
@@ -668,6 +670,8 @@ struct Ctx<'a> {
     theme: &'a TextMateTheme,
     line_id: usize,
     line_length: usize,
+    /// The characters of the line, for the scanners' prefilters.
+    chars: CharMask,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
     caches: &'a RefCell<ScanCaches>,
@@ -715,6 +719,7 @@ impl Ctx<'_> {
         match scanner.scanner.find_next_match_cached(
             text,
             start,
+            self.chars,
             &mut cache.searches,
             self.line_id,
             self.deadline,

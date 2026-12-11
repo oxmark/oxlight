@@ -37,6 +37,7 @@ mod html;
 mod language;
 mod onig;
 mod options;
+mod prefilter;
 mod regex;
 mod theme;
 mod tokens;
