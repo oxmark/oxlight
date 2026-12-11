@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use oxlight::{HighlightOptions, Highlighter, Transformer};
+use oxlight::{HighlightOptions, HighlightedCode, Highlighter, Transformer};
 
 fn fixtures() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
@@ -31,19 +31,89 @@ fn highlighter() -> Highlighter {
 }
 
 fn transformer(name: &str) -> Transformer {
-    match name {
-        "notation-diff" => Transformer::NotationDiff,
-        "notation-highlight" => Transformer::NotationHighlight,
-        "notation-focus" => Transformer::NotationFocus,
-        "notation-error-level" => Transformer::NotationErrorLevel,
-        "meta-highlight" => Transformer::MetaHighlight,
-        other => panic!("unknown transformer {other}"),
+    name.parse().unwrap()
+}
+
+/// Renders [`oxlight::HighlightedCode`] with the markup and escaping of
+/// `code_to_html`, without `<pre>` attributes other than `class`.
+fn render_lines(code: &HighlightedCode) -> String {
+    fn escape(s: &str, attr: bool) -> String {
+        let mut out = String::new();
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&#x26;"),
+                '<' if !attr => out.push_str("&#x3C;"),
+                '"' if attr => out.push_str("&#x22;"),
+                '\'' if attr => out.push_str("&#x27;"),
+                c => out.push(c),
+            }
+        }
+        out
     }
+    let mut out = format!("<pre class=\"{}\"><code>", escape(&code.class, true));
+    for (i, line) in code.lines.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format!("<span class=\"{}\">", escape(&line.class, true)));
+        for token in &line.tokens {
+            let style = token
+                .style()
+                .iter()
+                .map(|(k, v)| format!("{k}:{v}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            if style.is_empty() {
+                out.push_str("<span>");
+            } else {
+                out.push_str(&format!("<span style=\"{}\">", escape(&style, true)));
+            }
+            out.push_str(&escape(&token.content, false));
+            out.push_str("</span>");
+        }
+        out.push_str("</span>");
+    }
+    if code.trailing_newline {
+        out.push('\n');
+    }
+    out.push_str("</code></pre>");
+    out
+}
+
+/// Drops the `<pre>` attributes after `class`.
+fn without_pre_attributes(html: &str) -> String {
+    let (pre, rest) = html.split_once("><code>").unwrap();
+    let end = pre.find("\" ").map_or(pre.len(), |i| i + 1);
+    format!("{}><code>{rest}", &pre[..end])
+}
+
+#[test]
+fn transformer_names_round_trip() {
+    for t in Transformer::ALL {
+        assert_eq!(t.name().parse::<Transformer>().unwrap(), t);
+        let long = format!("@shikijs/transformers:{}", t.name());
+        assert_eq!(long.parse::<Transformer>().unwrap(), t);
+    }
+    assert!("notation".parse::<Transformer>().is_err());
 }
 
 /// The value of `"key":` in one case object of the fixture file.
 fn field<'a>(case: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
     &case[key]
+}
+
+#[test]
+fn code_to_lines_without_transformers_matches_html() {
+    let h = highlighter();
+    let options = HighlightOptions::with_themes(
+        "typescript",
+        [("light", "github-light"), ("dark", "github-dark")],
+    );
+    let code = "const a = 1 // [!code ++]\n\n  let b = '<x>' && \"y\"";
+    let html = h.code_to_html(code, &options).unwrap();
+    let lines = h.code_to_lines(code, &options).unwrap();
+    assert_eq!(lines.lines.len(), 3);
+    assert_eq!(render_lines(&lines), without_pre_attributes(&html));
 }
 
 #[test]
@@ -77,6 +147,13 @@ fn transformers_match_shiki() {
         if actual != expected {
             failures.push(format!(
                 "{name}:\n  shiki:   {expected}\n  oxlight: {actual}"
+            ));
+        }
+        let lines = render_lines(&h.code_to_lines(code, &options).unwrap());
+        let expected = without_pre_attributes(expected);
+        if lines != expected {
+            failures.push(format!(
+                "{name} (code_to_lines):\n  shiki:   {expected}\n  oxlight: {lines}"
             ));
         }
     }

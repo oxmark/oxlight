@@ -77,6 +77,44 @@ pub enum Transformer {
     MetaHighlight,
 }
 
+impl Transformer {
+    /// Every transformer, in the order of the `@shikijs/transformers` docs.
+    pub const ALL: [Transformer; 5] = [
+        Transformer::NotationDiff,
+        Transformer::NotationHighlight,
+        Transformer::NotationFocus,
+        Transformer::NotationErrorLevel,
+        Transformer::MetaHighlight,
+    ];
+
+    /// The name of the transformer in `@shikijs/transformers`, without the
+    /// `@shikijs/transformers:` prefix: `notation-diff`, `notation-highlight`,
+    /// `notation-focus`, `notation-error-level` or `meta-highlight`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Transformer::NotationDiff => "notation-diff",
+            Transformer::NotationHighlight => "notation-highlight",
+            Transformer::NotationFocus => "notation-focus",
+            Transformer::NotationErrorLevel => "notation-error-level",
+            Transformer::MetaHighlight => "meta-highlight",
+        }
+    }
+}
+
+impl std::str::FromStr for Transformer {
+    type Err = crate::Error;
+
+    /// Parses a [`Transformer::name`], with or without the
+    /// `@shikijs/transformers:` prefix.
+    fn from_str(name: &str) -> crate::Result<Self> {
+        let short = name.strip_prefix("@shikijs/transformers:").unwrap_or(name);
+        Transformer::ALL
+            .into_iter()
+            .find(|t| t.name() == short)
+            .ok_or_else(|| crate::Error::InvalidOptions(format!("unknown transformer `{name}`")))
+    }
+}
+
 /// Options shared by tokenization and HTML rendering.
 #[derive(Clone, Debug)]
 pub struct HighlightOptions {

@@ -13,7 +13,7 @@ use crate::onig::{Regex, OPTION_IGNORECASE, OPTION_NONE};
 
 use crate::html::{escape_attribute, pre_attributes, write_token};
 use crate::options::{HighlightOptions, Transformer};
-use crate::tokens::{BorrowedTokens, Token};
+use crate::tokens::{BorrowedTokens, HighlightedCode, HighlightedLine, Token};
 
 struct Span<'t> {
     id: usize,
@@ -476,8 +476,8 @@ fn parse_meta_highlight(meta: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Renders `result` like `tokens_to_html`, then applies the transformers.
-pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
+/// Builds the line tree of `result` and applies the transformers to it.
+fn transform<'t>(result: &'t BorrowedTokens<'t>, options: &HighlightOptions) -> Tree<'t> {
     let mut tree = Tree::new(result);
 
     // Line hooks run while the tree is built, before any code hook.
@@ -527,7 +527,12 @@ pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOpt
         }
         tree.notation(comments.as_mut().unwrap(), regex, class_map, pre);
     }
+    tree
+}
 
+/// Renders `result` like `tokens_to_html`, then applies the transformers.
+pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
+    let tree = transform(result, options);
     let mut out = String::new();
     out.push_str("<pre class=\"");
     escape_attribute(&mut out, &tree.pre_classes.join(" "));
@@ -551,4 +556,60 @@ pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOpt
     }
     out.push_str("</code></pre>");
     out
+}
+
+/// The lines of `result` after the transformers, with owned tokens.
+pub(crate) fn tokens_to_lines(
+    result: BorrowedTokens<'_>,
+    options: &HighlightOptions,
+) -> HighlightedCode {
+    if options.transformers.is_empty() {
+        let class = format!("shiki {}", result.theme_name);
+        let lines = result
+            .tokens
+            .into_iter()
+            .map(|line| HighlightedLine {
+                class: "line".to_owned(),
+                tokens: line.into_iter().map(Token::into_themed).collect(),
+            })
+            .collect();
+        return HighlightedCode {
+            class,
+            lines,
+            trailing_newline: false,
+            fg: result.fg,
+            bg: result.bg,
+            theme_name: result.theme_name,
+            root_style: result.root_style,
+        };
+    }
+    let tree = transform(&result, options);
+    let lines = tree
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            Child::Line(i) => Some(&tree.lines[*i]),
+            Child::Newline => None,
+        })
+        .map(|line| HighlightedLine {
+            class: line.classes.join(" "),
+            tokens: line
+                .spans
+                .iter()
+                .map(|span| span.token.to_themed(span.text.as_ref().to_owned()))
+                .collect(),
+        })
+        .collect();
+    let class = tree.pre_classes.join(" ");
+    let trailing_newline = tree.children.len() > 1 && tree.children.last() == Some(&Child::Newline);
+    drop(tree);
+    HighlightedCode {
+        class,
+        lines,
+        trailing_newline,
+        fg: result.fg,
+        bg: result.bg,
+        theme_name: result.theme_name,
+        root_style: result.root_style,
+    }
 }
