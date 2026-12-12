@@ -141,8 +141,17 @@ pub struct HighlightedCode {
     /// Classes of `<pre>`: `shiki`, the theme name(s), and the classes the
     /// transformers add (`has-diff`, `has-focused`...).
     pub class: String,
-    /// The lines left by the transformers, in order, separated by `\n`.
+    /// The `style` attribute of `<pre>`, or `None` when
+    /// [`root_style`](crate::HighlightOptions::root_style) is off or
+    /// [`Transformer::StyleToClass`](crate::Transformer::StyleToClass)
+    /// turned it into a class.
+    pub style: Option<String>,
+    /// The lines left by the transformers, in order.
     pub lines: Vec<HighlightedLine>,
+    /// Whether a `\n` separates the lines. Only
+    /// [`Transformer::RemoveLineBreak`](crate::Transformer::RemoveLineBreak)
+    /// removes them.
+    pub line_breaks: bool,
     /// Whether a `\n` follows the last line. Shiki keeps the line break
     /// before a last line that a notation removed.
     pub trailing_newline: bool,
@@ -162,37 +171,73 @@ pub struct HighlightedLine {
     /// Classes of the line: `line`, and those the transformers add
     /// (`diff add`, `highlighted`, `focused`...).
     pub class: String,
-    /// The tokens of the line, whitespace merged as in `codeToHast`. A
-    /// transformer may have removed or rewritten their text (a notation
-    /// comment), so `content` and `offset` may no longer match the input.
-    pub tokens: Vec<ThemedToken>,
+    /// The content of the line: one `<span>` per token (whitespace merged
+    /// as in `codeToHast`), and the spans that the transformers add, split
+    /// or wrap (`line-number`, `indent`, `highlighted-word`, `space`...).
+    pub children: Vec<LineNode>,
+}
+
+/// A node inside a [`HighlightedLine`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineNode {
+    /// A `<span>` element.
+    Span(Span),
+    /// Text.
+    Text(String),
+}
+
+/// A `<span>` inside a [`HighlightedLine`]: a token, or an element that a
+/// transformer added.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    /// Attributes in Shiki's order, with unescaped values: `style` (the
+    /// token colors) and `class`.
+    pub attributes: Vec<(String, String)>,
+    /// The content of the span: text for a token, or the spans that a
+    /// decoration wraps.
+    pub children: Vec<LineNode>,
+}
+
+impl Span {
+    /// The value of an attribute.
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The text content of the span and its descendants.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        LineNode::push_text(&self.children, &mut out);
+        out
+    }
+}
+
+impl LineNode {
+    fn push_text(nodes: &[LineNode], out: &mut String) {
+        for node in nodes {
+            match node {
+                LineNode::Span(span) => LineNode::push_text(&span.children, out),
+                LineNode::Text(text) => out.push_str(text),
+            }
+        }
+    }
 }
 
 /// Borrows token text and colors until the caller actually needs owned tokens.
 #[derive(Debug, Default)]
 pub(crate) struct Token<'a> {
     pub content: &'a str,
-    offset: usize,
+    pub offset: usize,
     color: Option<&'a str>,
     font_style: u8,
     html_style: Option<Vec<(String, String)>>,
     scopes: Option<Vec<String>>,
 }
 
-impl Token<'_> {
-    /// An owned copy of the token, with `content` as its text.
-    pub fn to_themed(&self, content: String) -> ThemedToken {
-        ThemedToken {
-            content,
-            offset: self.offset,
-            color: self.color.map(str::to_owned),
-            bg_color: None,
-            font_style: self.font_style,
-            html_style: self.html_style.clone(),
-            scopes: self.scopes.clone(),
-        }
-    }
-
+impl<'a> Token<'a> {
     /// The owned token.
     pub fn into_themed(self) -> ThemedToken {
         ThemedToken {
@@ -204,6 +249,31 @@ impl Token<'_> {
             html_style: self.html_style,
             scopes: self.scopes,
         }
+    }
+
+    /// The part `start..end` (byte offsets in `content`) of the token, as
+    /// Shiki's `splitToken` makes it.
+    pub fn slice(&self, start: usize, end: usize) -> Token<'a> {
+        Token {
+            content: &self.content[start..end],
+            offset: self.offset + start,
+            color: self.color,
+            font_style: self.font_style,
+            html_style: self.html_style.clone(),
+            scopes: self.scopes.clone(),
+        }
+    }
+
+    /// Whether the token has Shiki's `htmlStyle` (multiple themes).
+    pub fn has_html_style(&self) -> bool {
+        self.html_style.is_some()
+    }
+
+    /// The `style` attribute value, unescaped (Shiki's `stringifyTokenStyle`).
+    pub fn style_string(&self) -> String {
+        let mut out = String::new();
+        self.write_style(&mut out, String::push_str);
+        out
     }
 
     fn is_decorated(&self) -> bool {
@@ -349,6 +419,47 @@ fn tokenize_with_themes<'a>(
         }
     }
     Ok(out)
+}
+
+/// The byte ranges of `code` that its grammar scopes as comments: the
+/// `explanation` that `transformerRemoveComments` reads. Matching does not
+/// depend on the theme, so the first theme is enough.
+pub(crate) fn comment_ranges(
+    highlighter: &Highlighter,
+    code: &str,
+    options: &HighlightOptions,
+) -> Result<Vec<(usize, usize)>> {
+    let name = match &options.theme {
+        ThemeSelection::Single(name) => name.as_str(),
+        ThemeSelection::Multiple { themes, .. } => match themes.first() {
+            Some((_, name)) => name.as_str(),
+            None => return Ok(Vec::new()),
+        },
+    };
+    let theme = highlighter
+        .theme(name)
+        .ok_or_else(|| Error::UnknownTheme(name.to_owned()))?;
+    let mut scoped = options.clone();
+    scoped.include_scopes = true;
+    let lines = tokenize_with_themes(highlighter, code, &options.lang, &[theme], &scoped)?
+        .pop()
+        .expect("one theme");
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for token in lines.iter().flatten() {
+        let comment = token
+            .scopes
+            .as_ref()
+            .is_some_and(|scopes| scopes.iter().any(|s| s.starts_with("comment")));
+        if !comment {
+            continue;
+        }
+        let (start, end) = (token.offset, token.offset + token.content.len());
+        match ranges.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => ranges.push((start, end)),
+        }
+    }
+    Ok(ranges)
 }
 
 fn plain_tokens(code: &str) -> Lines<'_> {

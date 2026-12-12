@@ -51,4 +51,4 @@ pub use options::{
     ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection, Transformer,
 };
 pub use theme::{font_style, Theme, ThemeScope, ThemeSetting, ThemeStyle};
-pub use tokens::{HighlightedCode, HighlightedLine, ThemedToken, TokensResult};
+pub use tokens::{HighlightedCode, HighlightedLine, LineNode, Span, ThemedToken, TokensResult};

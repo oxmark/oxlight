@@ -55,8 +55,9 @@ pub enum MergeWhitespaces {
     Auto,
 }
 
-/// A line transformer of `@shikijs/transformers`, applied by
-/// [`crate::Highlighter::code_to_html`] with its default class names.
+/// A transformer of `@shikijs/transformers`, applied by
+/// [`crate::Highlighter::code_to_html`] and
+/// [`crate::Highlighter::code_to_lines`] with its default options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Transformer {
@@ -66,37 +67,85 @@ pub enum Transformer {
     /// `transformerNotationHighlight`: `[!code highlight]` (or `hl`, with an
     /// optional `:N` line count) adds `highlighted`, and `has-highlighted` to `<pre>`.
     NotationHighlight,
+    /// `transformerNotationWordHighlight`: `[!code word:Hello]` (with an
+    /// optional `:N` line count) wraps each `Hello` in a span with
+    /// `highlighted-word`.
+    NotationWordHighlight,
     /// `transformerNotationFocus`: `[!code focus]` adds `focused`, and
     /// `has-focused` to `<pre>`.
     NotationFocus,
     /// `transformerNotationErrorLevel`: `[!code error]`, `[!code warning]` and
     /// `[!code info]` add `highlighted` and the level, and `has-highlighted` to `<pre>`.
     NotationErrorLevel,
+    /// `transformerRenderWhitespace`: renders each space and tab as its own
+    /// span, with the class `space` or `tab` and no color.
+    RenderWhitespace,
+    /// `transformerRenderIndentGuides`: renders each indentation level (2
+    /// spaces, or `{indent:N}` in [`HighlightOptions::meta`]) as a span
+    /// with the class `indent`.
+    RenderIndentGuides,
+    /// `transformerRenderLineNumber`: starts each line with
+    /// `<span class="line-number">N</span>`.
+    RenderLineNumber,
     /// `transformerMetaHighlight`: `{1,3-5}` in [`HighlightOptions::meta`]
     /// adds `highlighted` to those lines (1-based).
     MetaHighlight,
+    /// `transformerMetaWordHighlight`: `/Hello/` in [`HighlightOptions::meta`]
+    /// highlights each `Hello` with `highlighted-word`, as a Shiki
+    /// decoration.
+    MetaWordHighlight,
+    /// `transformerRemoveComments`: removes comment tokens, and the lines
+    /// that only had comments.
+    RemoveComments,
+    /// `transformerRemoveLineBreak`: removes the `\n` between lines, for
+    /// `.line { display: block }`.
+    RemoveLineBreak,
+    /// `transformerRemoveNotationEscape`: turns `[\!code` into `[!code`, to
+    /// show a notation without applying it.
+    RemoveNotationEscape,
+    /// `transformerStyleToClass`: replaces the `style` of tokens and `<pre>`
+    /// with `__shiki_` classes, whose CSS
+    /// [`crate::Highlighter::style_to_class_css`] returns.
+    StyleToClass,
 }
 
 impl Transformer {
     /// Every transformer, in the order of the `@shikijs/transformers` docs.
-    pub const ALL: [Transformer; 5] = [
+    pub const ALL: [Transformer; 14] = [
         Transformer::NotationDiff,
         Transformer::NotationHighlight,
+        Transformer::NotationWordHighlight,
         Transformer::NotationFocus,
         Transformer::NotationErrorLevel,
+        Transformer::RenderWhitespace,
+        Transformer::RenderIndentGuides,
+        Transformer::RenderLineNumber,
         Transformer::MetaHighlight,
+        Transformer::MetaWordHighlight,
+        Transformer::RemoveComments,
+        Transformer::RemoveLineBreak,
+        Transformer::RemoveNotationEscape,
+        Transformer::StyleToClass,
     ];
 
     /// The name of the transformer in `@shikijs/transformers`, without the
-    /// `@shikijs/transformers:` prefix: `notation-diff`, `notation-highlight`,
-    /// `notation-focus`, `notation-error-level` or `meta-highlight`.
+    /// `@shikijs/transformers:` prefix, like `notation-diff`.
     pub fn name(self) -> &'static str {
         match self {
             Transformer::NotationDiff => "notation-diff",
             Transformer::NotationHighlight => "notation-highlight",
+            Transformer::NotationWordHighlight => "notation-highlight-word",
             Transformer::NotationFocus => "notation-focus",
             Transformer::NotationErrorLevel => "notation-error-level",
+            Transformer::RenderWhitespace => "render-whitespace",
+            Transformer::RenderIndentGuides => "render-indent-guides",
+            Transformer::RenderLineNumber => "render-line-number",
             Transformer::MetaHighlight => "meta-highlight",
+            Transformer::MetaWordHighlight => "meta-word-highlight",
+            Transformer::RemoveComments => "remove-comments",
+            Transformer::RemoveLineBreak => "remove-line-break",
+            Transformer::RemoveNotationEscape => "remove-notation-escape",
+            Transformer::StyleToClass => "style-to-class",
         }
     }
 }
@@ -141,11 +190,13 @@ pub struct HighlightOptions {
     pub root_style: bool,
     /// Record TextMate scopes on each token (see [`crate::ThemedToken::scopes`]).
     pub include_scopes: bool,
-    /// Line transformers applied to the HTML, in order (like Shiki's
-    /// `transformers` option). Tokens are not affected.
+    /// Transformers applied to the HTML, in order (like Shiki's
+    /// `transformers` option). [`crate::Highlighter::code_to_tokens`]
+    /// ignores them.
     pub transformers: Vec<Transformer>,
     /// The code block's meta string (Shiki's `meta.__raw`), read by
-    /// [`Transformer::MetaHighlight`].
+    /// [`Transformer::MetaHighlight`], [`Transformer::MetaWordHighlight`]
+    /// and [`Transformer::RenderIndentGuides`].
     pub meta: Option<String>,
 }
 

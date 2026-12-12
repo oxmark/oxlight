@@ -28,6 +28,8 @@ pub struct Highlighter {
     themes: HashMap<String, Arc<Theme>>,
     theme_order: Vec<String>,
     grammars: Mutex<HashMap<String, Arc<Grammar>>>,
+    /// The classes of `Transformer::StyleToClass` and their style, in order.
+    style_classes: Mutex<Vec<(String, String)>>,
     #[cfg(feature = "bundled-grammars")]
     bundled: Option<BundledGrammars>,
 }
@@ -238,7 +240,10 @@ impl Highlighter {
             mode => mode,
         };
         let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
-        Ok(crate::html::tokens_to_html(&result, options))
+        if options.transformers.is_empty() {
+            return Ok(crate::html::tokens_to_html(&result, options));
+        }
+        crate::transformers::tokens_to_html(self, code, result, options)
     }
 
     /// Highlights `code` to lines with their classes, like the `<pre>` that
@@ -251,7 +256,43 @@ impl Highlighter {
             mode => mode,
         };
         let result = tokens::code_to_tokens(self, code, options, merge_whitespaces)?;
-        Ok(crate::transformers::tokens_to_lines(result, options))
+        crate::transformers::tokens_to_lines(self, code, result, options)
+    }
+
+    /// The CSS rules of the classes that
+    /// [`Transformer::StyleToClass`](crate::Transformer::StyleToClass) has
+    /// made so far, like its `getCSS()`: `.__shiki_1dpefj{color:#F97583}...`.
+    pub fn style_to_class_css(&self) -> String {
+        let classes = self.style_classes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut css = String::new();
+        for (class, style) in classes.iter() {
+            css.push('.');
+            css.push_str(class);
+            css.push('{');
+            css.push_str(style);
+            css.push('}');
+        }
+        css
+    }
+
+    /// Forgets the classes of
+    /// [`Transformer::StyleToClass`](crate::Transformer::StyleToClass),
+    /// like its `clearRegistry()`.
+    pub fn clear_style_to_class(&self) {
+        self.style_classes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Registers a style for `Transformer::StyleToClass` and returns its class.
+    pub(crate) fn style_class(&self, style: &str) -> String {
+        let class = format!("__shiki_{}", crate::transformers::cyrb53(style));
+        let mut classes = self.style_classes.lock().unwrap_or_else(|e| e.into_inner());
+        if !classes.iter().any(|(c, _)| *c == class) {
+            classes.push((class.clone(), style.to_owned()));
+        }
+        class
     }
 }
 
