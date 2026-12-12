@@ -209,18 +209,19 @@ OXLIGHT_CORPUS=<dir> cargo test --release --test corpus -- --nocapture
 ## Performance
 
 **Against Shiki.** With the same grammars and themes, so the same work and
-the same HTML, oxlight highlights 3.2 to 13 times faster than Shiki 4.6 in
-Node. Best of 15 runs, same machine (4 vCPU cloud container), two alternated
-sessions averaged:
+the same HTML, oxlight 0.2.0 highlights 5 to 13 times faster than Shiki 4.6
+in Node. Best of 15 runs, same machine (4 vCPU cloud container), two
+alternated sessions averaged, measured on 2026-12-11:
 
-| Input | oxlight | Shiki 4.6, Node 22 | Speedup |
+| Input | oxlight 0.2.0 | Shiki 4.6, Node 22 | Speedup |
 | --- | ---: | ---: | ---: |
 | Rust, 267 KB, `github-dark` | 42 ms | 371 ms | **8.8×** |
 | Rust, 267 KB, `github-light` and `github-dark` | 60 ms | 780 ms | **13×** |
 | JSON, 341 KB | 32 ms | 163 ms | **5.1×** |
 | JavaScript, 49 KB | 15 ms | 103 ms | **6.8×** |
 
-**Gains of ferroni's scanner** (2026-12-11). oxlight used to run one
+**Gains of ferroni's scanner** (oxlight 0.2.0, against 0.1.3 plus #33 to #35).
+oxlight used to run one
 Oniguruma (C) search per pattern of a rule and keep the leftmost match. It now
 hands each rule's patterns to the multi-pattern `Scanner` of
 [ferroni](https://crates.io/crates/ferroni), which compiles them once, skips
@@ -235,6 +236,13 @@ Same files, same HTML:
 | JavaScript, one theme | 69.8 ms | 15.1 ms | **×4.6** |
 | 200 files, 17 languages, warm | 3.24 s | 0.50 s | **×6.5** |
 | Same, first pass (grammar compilation included) | 4.50 s | 1.45 s | **×3.1** |
+
+**Against oxlight 0.1.3**, the previous release, 0.2.0 (#33 to #37) is 4.3
+times faster on Rust with one theme (181 → 42 ms on 225 KB), 2.9 times with
+two themes (213 → 72 ms) and 1.6 times on JSON (74 → 46 ms), with the same
+HTML (oxmark's
+[whole-stack comparison](https://github.com/oxmark/oxmark/blob/main/docs/performance.md#whole-stack-comparison-2026-12-12),
+2026-12-12).
 
 The [comparison](docs/performance.md#comparison-with-shiki-and-syntect) and
 [ferroni's scanner](docs/performance.md#ferronis-scanner-2026-12-11) have the
