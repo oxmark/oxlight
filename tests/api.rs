@@ -358,7 +358,7 @@ fn multiple_themes_align_different_unicode_token_boundaries() {
         (&result.tokens[2], 7 * repetitions + 4, 1),
     ] {
         assert_eq!(line.len(), 3 * repeats);
-        for (chunk, tokens) in line.chunks_exact(3).enumerate() {
+        for (chunk, tokens) in line.as_chunks::<3>().0.iter().enumerate() {
             for (token, (content, offset, style)) in tokens.iter().zip(expected) {
                 assert_eq!(token.content, content);
                 assert_eq!(token.offset, start + 7 * chunk + offset);
