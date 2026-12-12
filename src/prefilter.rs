@@ -769,7 +769,7 @@ fn parse_number(digits: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::onig::{Regex, Region, StackCache, OPTION_CAPTURE_GROUP};
+    use crate::onig::{Regex, OPTION_CAPTURE_GROUP};
 
     fn filter(pattern: &str) -> Prefilter {
         Prefilter::new(pattern).unwrap_or_else(|| panic!("no prefilter for {pattern:?}"))
@@ -966,8 +966,6 @@ mod tests {
     fn skipped_lines_never_match() {
         let lines = sample_lines();
         let masks: Vec<CharMask> = lines.iter().map(|l| CharMask::of(l)).collect();
-        let mut region = Region::new();
-        let mut stack = StackCache::default();
         let (mut checked, mut skipped) = (0usize, 0usize);
         for pattern in all_patterns() {
             let Some(filter) = Prefilter::new(&pattern) else {
@@ -980,10 +978,11 @@ mod tests {
             for (line, &mask) in lines.iter().zip(&masks) {
                 checked += 1;
                 if let Some(literal) = filter.literal() {
-                    let expected = regex.search(line, 0, &mut region, &mut stack).unwrap();
-                    assert_eq!(line.find(literal), expected, "{pattern:?} on {line:?}");
-                    if expected.is_some() {
-                        assert_eq!(region.len(), 1, "{pattern:?}");
+                    let expected = regex.captures(line);
+                    let position = expected.as_ref().and_then(|c| c.pos(0)).map(|(s, _)| s);
+                    assert_eq!(line.find(literal), position, "{pattern:?} on {line:?}");
+                    if let Some(caps) = expected {
+                        assert_eq!(caps.len(), 1, "{pattern:?}");
                     }
                 }
                 if filter.may_match(mask) {
@@ -999,10 +998,8 @@ mod tests {
                     vec![0]
                 };
                 for start in starts {
-                    // `None` is an Oniguruma error, such as its retry limit.
-                    let found = regex.search(line, start, &mut region, &mut stack);
                     assert!(
-                        matches!(found, None | Some(None)),
+                        regex.captures_at(line, start).is_none(),
                         "{pattern:?} skipped {line:?} from {start}"
                     );
                 }

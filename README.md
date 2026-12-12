@@ -35,10 +35,11 @@ let html = highlighter.code_to_html(
   [vscode-textmate](https://github.com/microsoft/vscode-textmate) (begin/end
   and begin/while rules, captures, back references, `\A`/`\G` anchors,
   embedded grammars, injections), running on
+  [ferroni](https://crates.io/crates/ferroni), a pure Rust port of
   [Oniguruma](https://github.com/kkos/oniguruma), the regex engine the
-  grammars are written for. oxlight builds its own lightly patched copy
-  (see `oniguruma/README.md`), so it needs a C compiler but no system
-  library, and coexists with the `onig` crate.
+  grammars are written for. Each rule's patterns are searched together by
+  ferroni's multi-pattern scanner. No C compiler or system library is needed,
+  and the crate builds for WebAssembly as is.
 - **VS Code themes**: scope selectors with parent scopes, font styles, and
   Shiki's normalization (default colors, non-hex colors such as CSS variables,
   color replacements).
@@ -176,7 +177,7 @@ assert_eq!(code.lines[0].class, "line diff add");
 ## Differences with Shiki
 
 - Token offsets are **UTF-8 byte offsets**, not UTF-16 offsets.
-- A regex that Oniguruma cannot compile never matches, instead of failing the
+- A regex that the engine cannot compile never matches, instead of failing the
   whole highlighting.
 - Not ported yet: custom transformers, the word-highlight and rendering
   transformers of `@shikijs/transformers`, decorations, the `ansi` language, the
@@ -208,37 +209,37 @@ OXLIGHT_CORPUS=<dir> cargo test --release --test corpus -- --nocapture
 ## Performance
 
 **Against Shiki.** With the same grammars and themes, so the same work and
-the same HTML, oxlight highlights 2.3 to 4.1 times faster than Shiki 4.6 in
-Node, except on JavaScript, where both spend their time in the same
-Oniguruma searches. Best of 15 runs, same machine (4 vCPU cloud container):
+the same HTML, oxlight highlights 3.2 to 13 times faster than Shiki 4.6 in
+Node. Best of 15 runs, same machine (4 vCPU cloud container), two alternated
+sessions averaged:
 
-| Input | oxlight (main) | Shiki 4.6, Node 22 | Speedup |
+| Input | oxlight | Shiki 4.6, Node 22 | Speedup |
 | --- | ---: | ---: | ---: |
-| Rust, 201 KB, `github-dark` | 118 ms | 277 ms | **2.3×** |
-| Rust, 201 KB, `github-light` and `github-dark` | 134 ms | 549 ms | **4.1×** |
-| JSON, 341 KB | 58 ms | 149 ms | **2.6×** |
-| JavaScript, 48 KB | 84 ms | 97 ms | 1.15× |
+| Rust, 267 KB, `github-dark` | 42 ms | 371 ms | **8.8×** |
+| Rust, 267 KB, `github-light` and `github-dark` | 60 ms | 780 ms | **13×** |
+| JSON, 341 KB | 32 ms | 163 ms | **5.1×** |
+| JavaScript, 49 KB | 15 ms | 103 ms | **6.8×** |
 
-**Gains of the 2026-12-08 optimizations** (#23, #25 and #26). Same files,
-same HTML:
+**Gains of ferroni's scanner** (2026-12-11). oxlight used to run one
+Oniguruma (C) search per pattern of a rule and keep the leftmost match. It now
+hands each rule's patterns to the multi-pattern `Scanner` of
+[ferroni](https://crates.io/crates/ferroni), which compiles them once, skips
+most start positions with a shared DFA prefilter, and caches results per line.
+Same files, same HTML:
 
-| Input | Before | After | Change |
+| Input | Oniguruma | ferroni | Change |
 | --- | ---: | ---: | ---: |
-| Rust, one theme | 133 ms | 118 ms | −12% (instructions −22%) |
-| Rust, two themes | 285 ms | 134 ms | **×2.1** |
-| JSON, one theme | 67 ms | 58 ms | −13% (instructions −17%) |
-| JavaScript, one theme | 100 ms | 84 ms | −16% (instructions −13%) |
+| Rust, one theme | 82.8 ms | 42.4 ms | **×2.0** |
+| Rust, two themes | 108.4 ms | 59.9 ms | **×1.8** |
+| JSON, one theme | 67.0 ms | 31.9 ms | **×2.1** |
+| JavaScript, one theme | 69.8 ms | 15.1 ms | **×4.6** |
+| 200 files, 17 languages, warm | 3.24 s | 0.50 s | **×6.5** |
+| Same, first pass (grammar compilation included) | 4.50 s | 1.45 s | **×3.1** |
 
-oxlight now searches with a patched Oniguruma that reuses its match stack,
-skips the per-search allocations of the `onig` crate, and tokenizes each
-theme on its own thread when the code is 8 KB or more (since replaced by a
-single pass for all themes). Before, JavaScript
-was slightly slower than Shiki; it is now 15% faster. syntect, with its own
-Sublime syntaxes, takes 346 ms on the Rust file and 88 ms on the JavaScript
-one. The [comparison](docs/performance.md#comparison-with-shiki-and-syntect)
-and the [2026-12-08 measurement](docs/performance.md#before-and-after-the-2026-12-08-optimizations)
-have the commands to rerun these tables; the rest of `docs/performance.md`
-tracks oxlight's own optimizations.
+The [comparison](docs/performance.md#comparison-with-shiki-and-syntect) and
+[ferroni's scanner](docs/performance.md#ferronis-scanner-2026-12-11) have the
+commands to rerun these tables; the rest of `docs/performance.md` tracks
+oxlight's own optimizations.
 
 ## Credits
 

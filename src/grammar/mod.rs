@@ -23,8 +23,7 @@ use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
 use std::cell::{Cell, RefCell};
 
-use crate::prefilter::CharMask;
-use crate::regex::{CaptureIndex, ScanCache, Scanner};
+use crate::regex::{next_text_id, CaptureIndex, PatternCache, ScanCache, Scanner};
 use crate::theme::{ScopeStack, StyleAttributes, TextMateTheme, FONT_STYLE_NOT_SET};
 
 // ---------------------------------------------------------------------------
@@ -473,7 +472,7 @@ impl ScannerSet {
         }
     }
 
-    fn scanner(&self, allow_a: bool, allow_g: bool) -> Arc<CompiledScanner> {
+    fn scanner(&self, allow_a: bool, allow_g: bool, cache: &PatternCache) -> Arc<CompiledScanner> {
         let slot = if self.has_anchors {
             (allow_a as usize) * 2 + allow_g as usize
         } else {
@@ -487,7 +486,7 @@ impl ScannerSet {
                     .map(|source| source.resolve_anchors(allow_a, allow_g))
                     .collect();
                 Arc::new(CompiledScanner {
-                    scanner: Scanner::new(&sources),
+                    scanner: Scanner::new(&sources, cache),
                     rule_ids: self.list.iter().map(|source| source.rule_id).collect(),
                 })
             })
@@ -509,6 +508,8 @@ pub(crate) struct Grammar {
     injections: Vec<Injection>,
     fixed_scanners: Box<[[OnceLock<Box<ScannerSet>>; 2]]>,
     dynamic_scanners: Mutex<HashMap<ScannerKey, Arc<ScannerSet>>>,
+    /// Compiled patterns, shared by every scanner of the grammar.
+    patterns: PatternCache,
 }
 
 /// Scratch storage for successive lines in one document.
@@ -568,6 +569,7 @@ impl Grammar {
             injections: compiled.injections,
             fixed_scanners,
             dynamic_scanners: Mutex::default(),
+            patterns: PatternCache::default(),
         }
     }
 
@@ -660,7 +662,7 @@ impl Grammar {
             };
             return self.fixed_scanners[id as usize][slot]
                 .get_or_init(|| Box::new(ScannerSet::new(self.build_list(id, kind, None))))
-                .scanner(allow_a, allow_g);
+                .scanner(allow_a, allow_g, &self.patterns);
         };
         let key = ScannerKey {
             rule_id: id,
@@ -673,13 +675,20 @@ impl Grammar {
             .unwrap_or_else(|e| e.into_inner());
         if scanners.len() == MAX_DYNAMIC_SCANNERS && !scanners.contains_key(&key) {
             scanners.clear();
+            // Each end pattern made from a match stays in the pattern cache:
+            // drop them with their scanners. Existing scanners keep their own
+            // compiled patterns, and the others compile again when needed.
+            self.patterns
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
         let set = scanners.entry(key).or_insert_with_key(|key| {
             Arc::new(ScannerSet::new(self.build_list(id, kind, Some(&key.end))))
         });
         let set = set.clone();
         drop(scanners);
-        set.scanner(allow_a, allow_g)
+        set.scanner(allow_a, allow_g, &self.patterns)
     }
 
     /// Tokenizes one line (without its line ending) for one or more themes,
@@ -768,8 +777,9 @@ impl Grammar {
             grammar: self,
             themes,
             line_id: scratch.line_id,
+            text_id: next_text_id(),
             line_length: text.len(),
-            chars: CharMask::of(text),
+            chars: crate::prefilter::CharMask::of(text),
             deadline: time_limit
                 .filter(|_| HAS_CLOCK)
                 .and_then(|d| Instant::now().checked_add(d)),
@@ -787,9 +797,10 @@ struct Ctx<'a> {
     grammar: &'a Grammar,
     themes: &'a [&'a TextMateTheme],
     line_id: usize,
+    /// Identifies the text of the line for the scanners' search caches.
+    text_id: u64,
     line_length: usize,
-    /// The characters of the line, for the scanners' prefilters.
-    chars: CharMask,
+    chars: crate::prefilter::CharMask,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
     caches: &'a RefCell<ScanCaches>,
@@ -800,8 +811,14 @@ const MAX_LINE_SCANNER_CACHES: usize = 64;
 
 struct LineScannerCache {
     // Keep the scanner alive so eviction cannot recycle its cache key.
-    _scanner: Arc<CompiledScanner>,
+    scanner: Arc<CompiledScanner>,
     searches: ScanCache,
+}
+
+impl Drop for LineScannerCache {
+    fn drop(&mut self) {
+        self.scanner.scanner.release(&mut self.searches);
+    }
 }
 
 impl Ctx<'_> {
@@ -831,7 +848,7 @@ impl Ctx<'_> {
         let key = (Arc::as_ptr(scanner) as usize, prefix);
         let mut caches = caches.borrow_mut();
         let cache = caches.entry(key).or_insert_with(|| LineScannerCache {
-            _scanner: scanner.clone(),
+            scanner: scanner.clone(),
             searches: ScanCache::default(),
         });
         match scanner.scanner.find_next_match_cached(
@@ -839,7 +856,7 @@ impl Ctx<'_> {
             start,
             self.chars,
             &mut cache.searches,
-            self.line_id,
+            self.text_id,
             self.deadline,
         ) {
             Ok(result) => result,

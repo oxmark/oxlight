@@ -38,7 +38,7 @@ jobs:
         toolchain: [stable]
         include:
           - os: ubuntu-latest
-            toolchain: "1.82"
+            toolchain: "1.94"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
