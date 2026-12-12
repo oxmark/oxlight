@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use oxlight::{HighlightOptions, HighlightedCode, Highlighter, Transformer};
+use oxlight::{HighlightOptions, HighlightedCode, Highlighter, LineNode, Transformer};
 
 fn fixtures() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
@@ -34,43 +34,52 @@ fn transformer(name: &str) -> Transformer {
     name.parse().unwrap()
 }
 
-/// Renders [`oxlight::HighlightedCode`] with the markup and escaping of
-/// `code_to_html`, without `<pre>` attributes other than `class`.
-fn render_lines(code: &HighlightedCode) -> String {
-    fn escape(s: &str, attr: bool) -> String {
-        let mut out = String::new();
-        for c in s.chars() {
-            match c {
-                '&' => out.push_str("&#x26;"),
-                '<' if !attr => out.push_str("&#x3C;"),
-                '"' if attr => out.push_str("&#x22;"),
-                '\'' if attr => out.push_str("&#x27;"),
-                c => out.push(c),
-            }
+fn escape(s: &str, attr: bool) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&#x26;"),
+            '<' if !attr => out.push_str("&#x3C;"),
+            '"' if attr => out.push_str("&#x22;"),
+            '\'' if attr => out.push_str("&#x27;"),
+            '`' if attr => out.push_str("&#x60;"),
+            c => out.push(c),
         }
-        out
     }
-    let mut out = format!("<pre class=\"{}\"><code>", escape(&code.class, true));
+    out
+}
+
+fn render_nodes(nodes: &[LineNode], out: &mut String) {
+    for node in nodes {
+        match node {
+            LineNode::Span(span) => {
+                out.push_str("<span");
+                for (key, value) in &span.attributes {
+                    out.push_str(&format!(" {key}=\"{}\"", escape(value, true)));
+                }
+                out.push('>');
+                render_nodes(&span.children, out);
+                out.push_str("</span>");
+            }
+            LineNode::Text(text) => out.push_str(&escape(text, false)),
+        }
+    }
+}
+
+/// Renders [`oxlight::HighlightedCode`] with the markup and escaping of
+/// `code_to_html`, without `<pre>` attributes other than `class` and `style`.
+fn render_lines(code: &HighlightedCode) -> String {
+    let mut out = format!("<pre class=\"{}\"", escape(&code.class, true));
+    if let Some(style) = &code.style {
+        out.push_str(&format!(" style=\"{}\"", escape(style, true)));
+    }
+    out.push_str("><code>");
     for (i, line) in code.lines.iter().enumerate() {
-        if i > 0 {
+        if i > 0 && code.line_breaks {
             out.push('\n');
         }
         out.push_str(&format!("<span class=\"{}\">", escape(&line.class, true)));
-        for token in &line.tokens {
-            let style = token
-                .style()
-                .iter()
-                .map(|(k, v)| format!("{k}:{v}"))
-                .collect::<Vec<_>>()
-                .join(";");
-            if style.is_empty() {
-                out.push_str("<span>");
-            } else {
-                out.push_str(&format!("<span style=\"{}\">", escape(&style, true)));
-            }
-            out.push_str(&escape(&token.content, false));
-            out.push_str("</span>");
-        }
+        render_nodes(&line.children, &mut out);
         out.push_str("</span>");
     }
     if code.trailing_newline {
@@ -80,11 +89,9 @@ fn render_lines(code: &HighlightedCode) -> String {
     out
 }
 
-/// Drops the `<pre>` attributes after `class`.
-fn without_pre_attributes(html: &str) -> String {
-    let (pre, rest) = html.split_once("><code>").unwrap();
-    let end = pre.find("\" ").map_or(pre.len(), |i| i + 1);
-    format!("{}><code>{rest}", &pre[..end])
+/// Drops the `tabindex` of `<pre>`.
+fn without_tabindex(html: &str) -> String {
+    html.replacen(" tabindex=\"0\"", "", 1)
 }
 
 #[test]
@@ -113,7 +120,7 @@ fn code_to_lines_without_transformers_matches_html() {
     let html = h.code_to_html(code, &options).unwrap();
     let lines = h.code_to_lines(code, &options).unwrap();
     assert_eq!(lines.lines.len(), 3);
-    assert_eq!(render_lines(&lines), without_pre_attributes(&html));
+    assert_eq!(render_lines(&lines), without_tabindex(&html));
 }
 
 #[test]
@@ -142,15 +149,37 @@ fn transformers_match_shiki() {
             .map(|t| transformer(t.as_str().unwrap()))
             .collect();
         let code = field(case, "code").as_str().unwrap();
-        let expected = field(case, "html").as_str().unwrap();
+        h.clear_style_to_class();
+        let Some(expected) = field(case, "html").as_str() else {
+            // Shiki failed: on purpose (a decoration it cannot place), or
+            // by reading the child of an empty span, which oxlight skips.
+            let error = field(case, "error").as_str().unwrap();
+            let actual = h.code_to_html(code, &options);
+            if error.starts_with("Cannot read properties") {
+                if let Err(e) = actual {
+                    failures.push(format!("{name}: unexpected error {e}"));
+                }
+            } else if actual.is_ok() {
+                failures.push(format!("{name}: expected an error like `{error}`"));
+            }
+            continue;
+        };
         let actual = h.code_to_html(code, &options).unwrap();
         if actual != expected {
             failures.push(format!(
                 "{name}:\n  shiki:   {expected}\n  oxlight: {actual}"
             ));
         }
+        if let Some(css) = field(case, "css").as_str() {
+            let actual = h.style_to_class_css();
+            if actual != css {
+                failures.push(format!(
+                    "{name} (css):\n  shiki:   {css}\n  oxlight: {actual}"
+                ));
+            }
+        }
         let lines = render_lines(&h.code_to_lines(code, &options).unwrap());
-        let expected = without_pre_attributes(expected);
+        let expected = without_tabindex(expected);
         if lines != expected {
             failures.push(format!(
                 "{name} (code_to_lines):\n  shiki:   {expected}\n  oxlight: {lines}"

@@ -1,29 +1,55 @@
-//! The line transformers of `@shikijs/transformers` 4.6: the comment
-//! notations (`[!code ++]`, `[!code highlight]`...) and the meta line
-//! highlight (`{1,3-5}`).
+//! The transformers of `@shikijs/transformers` 4.6: the comment notations
+//! (`[!code ++]`, `[!code word:x]`...), the meta highlights (`{1,3-5}`,
+//! `/word/`), and the transformers that render or remove parts of the code.
 //!
-//! Shiki applies transformers to the HTML tree, so this module renders from a
-//! small tree of its own: lines with their classes and spans, separated by
-//! newline nodes, which the notations can split, edit and remove.
+//! Shiki applies transformers to the HTML tree, through hooks that run in a
+//! fixed order: `tokens`, then `span` and `line` while the tree is built,
+//! then `code`, `pre` and `root`. This module builds a small tree of its own
+//! and runs the hooks in that order. Class lists are shared between the
+//! copies of an element as in Shiki, where a copy shares the class array of
+//! its original: adding a class to one copy adds it to all of them.
+//!
+//! Positions are counted in UTF-16 code units where Shiki compares them with
+//! JavaScript string lengths.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
+use crate::error::{Error, Result};
+use crate::highlighter::Highlighter;
+use crate::html::{escape_attribute, escape_text};
 use crate::onig::{Regex, OPTION_IGNORECASE, OPTION_NONE};
-
-use crate::html::{escape_attribute, pre_attributes, write_token};
 use crate::options::{HighlightOptions, Transformer};
-use crate::tokens::{BorrowedTokens, HighlightedCode, HighlightedLine, Token};
+use crate::tokens::{BorrowedTokens, HighlightedCode, HighlightedLine, LineNode, Span, Token};
 
-struct Span<'t> {
-    id: usize,
-    token: &'t Token<'t>,
-    text: Cow<'t, str>,
+/// A class list shared by the copies of an element.
+type ClassList = Rc<RefCell<Vec<String>>>;
+
+/// The `class` property of a hast element: a string until a class is added.
+#[derive(Clone)]
+enum Class {
+    Str(String),
+    List(ClassList),
 }
 
-struct Line<'t> {
-    classes: Vec<String>,
-    spans: Vec<Span<'t>>,
+#[derive(Clone)]
+enum Attr {
+    Class(Class),
+    Style(String),
+}
+
+struct El<'t> {
+    /// Identity, for the comments that point to a token. 0 for none.
+    id: usize,
+    attrs: Vec<Attr>,
+    children: Vec<Node<'t>>,
+}
+
+enum Node<'t> {
+    El(El<'t>),
+    Text(Cow<'t, str>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,7 +60,7 @@ enum Child {
 
 /// A comment found by `parseComments`.
 struct Comment {
-    /// Comment prefix, body and suffix (`info`).
+    /// Comment prefix (with the spaces before it) and body.
     info: [String; 2],
     suffix: Option<String>,
     line: usize,
@@ -45,19 +71,83 @@ struct Comment {
 }
 
 struct Tree<'t> {
-    pre_classes: Vec<String>,
-    lines: Vec<Line<'t>>,
+    pre_class: Class,
+    pre_style: Option<String>,
+    lines: Vec<El<'t>>,
     children: Vec<Child>,
     next_id: usize,
 }
 
-/// `addClassToHast`: appends the classes that are not there yet.
-fn add_class(classes: &mut Vec<String>, names: &str) {
-    for name in names.split(is_js_space) {
-        if !name.is_empty() && !classes.iter().any(|c| c == name) {
-            classes.push(name.to_owned());
+/// What a notation does with its matches.
+enum OnMatch<'a> {
+    /// `transformerNotationMap`: classes per keyword, and the class of `<pre>`.
+    Classes(&'a [(&'a str, &'a str)], &'a str),
+    /// `transformerNotationWordHighlight`.
+    Word,
+}
+
+/// `addClassToHast`.
+fn add_class(attrs: &mut Vec<Attr>, names: &str) {
+    if names.is_empty() {
+        return;
+    }
+    let index = match attrs.iter().position(|a| matches!(a, Attr::Class(_))) {
+        Some(index) => index,
+        None => {
+            attrs.push(Attr::Class(Class::List(Rc::default())));
+            attrs.len() - 1
+        }
+    };
+    let Attr::Class(class) = &mut attrs[index] else {
+        unreachable!()
+    };
+    if let Class::Str(value) = class {
+        let list = split_js_whitespace(value)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        *class = Class::List(Rc::new(RefCell::new(list)));
+    }
+    let Class::List(list) = class else {
+        unreachable!()
+    };
+    let mut list = list.borrow_mut();
+    for name in split_js_whitespace(names) {
+        if !name.is_empty() && !list.iter().any(|c| c == name) {
+            list.push(name.to_owned());
         }
     }
+}
+
+/// `text.split(/\s+/)`.
+fn split_js_whitespace(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_space = false;
+    for (i, c) in text.char_indices() {
+        if is_js_space(c) {
+            if !in_space {
+                parts.push(&text[start..i]);
+                in_space = true;
+            }
+        } else if in_space {
+            start = i;
+            in_space = false;
+        }
+    }
+    parts.push(if in_space { "" } else { &text[start..] });
+    parts
+}
+
+fn class_value(class: &Class) -> String {
+    match class {
+        Class::Str(value) => value.clone(),
+        Class::List(list) => list.borrow().join(" "),
+    }
+}
+
+fn remove_style(attrs: &mut Vec<Attr>) {
+    attrs.retain(|a| !matches!(a, Attr::Style(_)));
 }
 
 /// JavaScript's `\s` (and so what `trim` removes).
@@ -77,6 +167,88 @@ fn is_js_space(c: char) -> bool {
 
 fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_space)
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// The byte index of the UTF-16 index `index` in `s`, clamped to its length.
+/// An index inside a surrogate pair goes to the start of the character.
+fn byte_index(s: &str, index: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in s.char_indices() {
+        if units >= index {
+            return i;
+        }
+        units += c.len_utf16();
+        if units > index {
+            return i;
+        }
+    }
+    s.len()
+}
+
+/// `s.slice(start, end)` in UTF-16 units.
+fn slice16(s: &str, start: usize, end: usize) -> &str {
+    let start = byte_index(s, start);
+    let end = byte_index(s, end).max(start);
+    &s[start..end]
+}
+
+/// `s.indexOf(needle, from)` in UTF-16 units.
+fn index_of16(s: &str, needle: &str, from: usize) -> Option<usize> {
+    let from = byte_index(s, from);
+    s[from..].find(needle).map(|i| utf16_len(&s[..from + i]))
+}
+
+/// `text.replace(/\\(.)/g, "$1")`.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.clone().next() {
+                Some(next) if !matches!(next, '\n' | '\r' | '\u{2028}' | '\u{2029}') => {
+                    out.push(next);
+                    chars.next();
+                }
+                _ => out.push(c),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `cyrb53` of `transformerStyleToClass`: the first 6 base-36 digits of a
+/// 53-bit hash of the UTF-16 code units.
+pub(crate) fn cyrb53(text: &str) -> String {
+    let mut h1: u32 = 3_735_928_559;
+    let mut h2: u32 = 1_103_547_991;
+    for unit in text.encode_utf16() {
+        let unit = u32::from(unit);
+        h1 = (h1 ^ unit).wrapping_mul(2_654_435_761);
+        h2 = (h2 ^ unit).wrapping_mul(1_597_334_677);
+    }
+    h1 = (h1 ^ (h1 >> 16)).wrapping_mul(2_246_822_507);
+    h1 ^= (h2 ^ (h2 >> 13)).wrapping_mul(3_266_489_909);
+    h2 = (h2 ^ (h2 >> 16)).wrapping_mul(2_246_822_507);
+    h2 ^= (h1 ^ (h1 >> 13)).wrapping_mul(3_266_489_909);
+    let mut n = 4_294_967_296 * u64::from(2_097_151 & h2) + u64::from(h1);
+    let mut digits = Vec::new();
+    loop {
+        let d = (n % 36) as u8;
+        digits.push(if d < 10 { b'0' + d } else { b'a' + d - 10 });
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    digits.truncate(6);
+    String::from_utf8(digits).expect("ASCII")
 }
 
 fn regex(pattern: &str, ignore_case: bool) -> Regex {
@@ -185,42 +357,64 @@ fn split_comment(text: &str) -> Vec<&str> {
     pieces
 }
 
-impl<'t> Tree<'t> {
-    fn new(result: &'t BorrowedTokens<'t>) -> Self {
-        let mut next_id = 0;
-        let mut lines = Vec::with_capacity(result.tokens.len());
-        let mut children = Vec::with_capacity(result.tokens.len() * 2);
-        for (i, tokens) in result.tokens.iter().enumerate() {
-            if i > 0 {
-                children.push(Child::Newline);
-            }
-            children.push(Child::Line(i));
-            lines.push(Line {
-                classes: vec!["line".to_owned()],
-                spans: tokens
-                    .iter()
-                    .map(|token| {
-                        next_id += 1;
-                        Span {
-                            id: next_id,
-                            token,
-                            text: Cow::Borrowed(token.content),
-                        }
-                    })
-                    .collect(),
-            });
-        }
-        let mut pre_classes = vec!["shiki".to_owned()];
-        // The class starts as one string; splitting only happens on change.
-        pre_classes.push(result.theme_name.clone());
-        Self {
-            pre_classes,
-            lines,
-            children,
-            next_id,
+static_regex!(
+    re_word,
+    r"\s*\[!code word:((?:\\.|[^:\]])+)(:\d+)?\]",
+    false
+);
+static_regex!(re_meta_words, r"/((?:\\.|[^/])+)/", false);
+static_regex!(re_meta_lines, r"\{([\d,-]+)\}", false);
+static_regex!(re_indent_meta, r"\{indent:(\d+|false)\}", false);
+
+impl<'t> El<'t> {
+    /// The text of the first child, when it is text.
+    fn head(&self) -> Option<&str> {
+        match self.children.first() {
+            Some(Node::Text(text)) => Some(text),
+            _ => None,
         }
     }
 
+    /// A copy with other children (`{ ...element, children }`): the class
+    /// list stays shared.
+    fn inherit(&self, id: usize, children: Vec<Node<'t>>) -> El<'t> {
+        El {
+            id,
+            attrs: self.attrs.clone(),
+            children,
+        }
+    }
+}
+
+/// The text content of nodes (`stringify` of the decorations, which
+/// `getTextContent` matches for spans).
+fn text_content(nodes: &[Node<'_>], out: &mut String) {
+    for node in nodes {
+        match node {
+            Node::El(el) => text_content(&el.children, out),
+            Node::Text(text) => out.push_str(text),
+        }
+    }
+}
+
+fn text_len16(nodes: &[Node<'_>]) -> usize {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::El(el) => text_len16(&el.children),
+            Node::Text(text) => utf16_len(text),
+        })
+        .sum()
+}
+
+fn is_value(node: &Node<'_>, value: &str) -> bool {
+    match node {
+        Node::El(el) => el.head().is_some_and(|t| js_trim(t) == value),
+        Node::Text(_) => false,
+    }
+}
+
+impl<'t> Tree<'t> {
     fn line_ids(&self) -> Vec<usize> {
         self.children
             .iter()
@@ -232,82 +426,91 @@ impl<'t> Tree<'t> {
     }
 
     fn span_index(&self, line: usize, id: usize) -> Option<usize> {
-        self.lines[line].spans.iter().position(|s| s.id == id)
-    }
-
-    fn add_pre_class(&mut self, names: &str) {
-        if self.pre_classes.len() == 2 {
-            // `"shiki <theme names>"` becomes a list on the first change.
-            let theme = self.pre_classes.pop().unwrap();
-            for name in theme.split(is_js_space) {
-                if !name.is_empty() {
-                    self.pre_classes.push(name.to_owned());
-                }
-            }
-        }
-        add_class(&mut self.pre_classes, names);
+        self.lines[line]
+            .children
+            .iter()
+            .position(|node| matches!(node, Node::El(el) if el.id == id))
     }
 
     /// `parseComments` with the `v3` algorithm.
     fn parse_comments(&mut self, jsx: bool) -> Vec<Comment> {
         let mut out = Vec::new();
         for line_id in self.line_ids() {
+            let mut next_id = self.next_id;
             let line = &mut self.lines[line_id];
-            let count = line.spans.len();
+            let count = line.children.len();
             let mut split = Vec::with_capacity(count);
-            for (idx, span) in line.spans.drain(..).enumerate() {
-                let is_last = idx + 1 == count;
-                if match_token(&span.text, is_last).is_none() {
-                    split.push(span);
+            for (idx, node) in line.children.drain(..).enumerate() {
+                let Node::El(el) = &node else {
+                    split.push(node);
+                    continue;
+                };
+                let Some(text) = el.head() else {
+                    split.push(node);
+                    continue;
+                };
+                if match_token(text, idx + 1 == count).is_none() {
+                    split.push(node);
                     continue;
                 }
-                let raw = split_comment(&span.text);
-                let pieces: Vec<String> = raw
-                    .iter()
+                let pieces: Vec<String> = split_comment(text)
+                    .into_iter()
                     .filter(|p| !p.is_empty())
-                    .map(|p| (*p).to_owned())
+                    .map(str::to_owned)
                     .collect();
                 if pieces.len() <= 1 {
-                    split.push(span);
+                    split.push(node);
                     continue;
                 }
                 for piece in pieces {
-                    self.next_id += 1;
-                    split.push(Span {
-                        id: self.next_id,
-                        token: span.token,
-                        text: Cow::Owned(piece),
-                    });
+                    next_id += 1;
+                    split.push(Node::El(
+                        el.inherit(next_id, vec![Node::Text(Cow::Owned(piece))]),
+                    ));
                 }
             }
-            line.spans = split;
+            line.children = split;
+            self.next_id = next_id;
 
-            let spans = &line.spans;
-            let len = spans.len();
+            let elements = &line.children;
+            let len = elements.len();
             let start = if jsx {
                 len as isize - 2
             } else {
                 len as isize - 1
             };
             for i in start.max(0) as usize..len {
-                let head = &spans[i].text;
+                let Node::El(token) = &elements[i] else {
+                    continue;
+                };
+                let Some(head) = token.head() else {
+                    continue;
+                };
                 let is_last = i + 1 == len;
                 let found = match_token(head, is_last);
                 if found.is_none() && i > 0 && js_trim(head).starts_with("[!code") {
-                    let prev = &spans[i - 1].text;
-                    if prev.contains("//") || re_line_comment_prefix().is_match(js_trim(prev)) {
-                        if let Some((info, suffix)) = match_token(&format!("{prev}{head}"), is_last)
-                        {
-                            out.push(Comment {
-                                info,
-                                suffix,
-                                line: line_id,
-                                token: spans[i - 1].id,
-                                is_line_comment_only: len == 2,
-                                is_jsx_style: false,
-                                additional: vec![spans[i].id],
-                            });
-                            continue;
+                    if let Node::El(prev) = &elements[i - 1] {
+                        if let Some(prev_head) = prev.head() {
+                            if prev_head.contains("//")
+                                || re_line_comment_prefix().is_match(js_trim(prev_head))
+                            {
+                                if let Some((info, suffix)) =
+                                    match_token(&format!("{prev_head}{head}"), is_last)
+                                {
+                                    out.push(Comment {
+                                        info,
+                                        suffix,
+                                        line: line_id,
+                                        token: prev.id,
+                                        is_line_comment_only: len == 2
+                                            && prev.children.len() == 1
+                                            && token.children.len() == 1,
+                                        is_jsx_style: false,
+                                        additional: vec![token.id],
+                                    });
+                                    continue;
+                                }
+                            }
                         }
                     }
                 }
@@ -315,14 +518,14 @@ impl<'t> Tree<'t> {
                     continue;
                 };
                 if jsx && !is_last && i != 0 {
-                    let is_value = |s: &Span, v: &str| js_trim(&s.text) == v;
                     out.push(Comment {
                         info,
                         suffix,
                         line: line_id,
-                        token: spans[i].id,
-                        is_line_comment_only: len == 3,
-                        is_jsx_style: is_value(&spans[i - 1], "{") && is_value(&spans[i + 1], "}"),
+                        token: token.id,
+                        is_line_comment_only: len == 3 && token.children.len() == 1,
+                        is_jsx_style: is_value(&elements[i - 1], "{")
+                            && is_value(&elements[i + 1], "}"),
                         additional: Vec::new(),
                     });
                 } else {
@@ -330,8 +533,8 @@ impl<'t> Tree<'t> {
                         info,
                         suffix,
                         line: line_id,
-                        token: spans[i].id,
-                        is_line_comment_only: len == 1,
+                        token: token.id,
+                        is_line_comment_only: len == 1 && token.children.len() == 1,
                         is_jsx_style: false,
                         additional: Vec::new(),
                     });
@@ -341,13 +544,13 @@ impl<'t> Tree<'t> {
         out
     }
 
-    /// `transformerNotationMap` through `createCommentNotationTransformer`.
+    /// `createCommentNotationTransformer`.
     fn notation(
         &mut self,
         comments: &mut [Comment],
         regex: &Regex,
-        class_map: &[(&str, &str)],
-        class_active_pre: &str,
+        global: bool,
+        on_match: &OnMatch<'_>,
     ) {
         let lines = self.line_ids();
         let mut to_remove = Vec::new();
@@ -361,35 +564,67 @@ impl<'t> Tree<'t> {
                 continue;
             };
             let rest = re_notation().remove_all(&comment.info[1]);
-            let standalone = js_trim(&regex.remove_all(&rest)).is_empty();
-            if comment.is_line_comment_only && standalone {
+            let rest = if global {
+                regex.remove_all(&rest)
+            } else {
+                match regex.find(&rest) {
+                    Some((start, end)) => format!("{}{}", &rest[..start], &rest[end..]),
+                    None => rest,
+                }
+            };
+            if comment.is_line_comment_only && js_trim(&rest).is_empty() {
                 line_idx += 1;
             }
             let mut replaced = false;
             let mut body = String::with_capacity(comment.info[1].len());
             let mut last = 0;
-            for caps in regex.captures_iter(&comment.info[1]) {
+            let source = std::mem::take(&mut comment.info[1]);
+            for caps in regex.captures_iter(&source) {
                 let (start, end) = caps.pos(0).unwrap();
-                body.push_str(&comment.info[1][last..start]);
+                body.push_str(&source[last..start]);
                 last = end;
                 replaced = true;
-                let name = caps.at(1).unwrap_or("");
-                let count = caps
-                    .at(2)
-                    .map_or(1, |r| r[1..].parse::<usize>().unwrap_or(usize::MAX));
-                let class = class_map.iter().find(|(k, _)| *k == name).map(|(_, c)| *c);
-                if let Some(class) = class {
-                    let end_line = line_idx.saturating_add(count).min(lines.len());
-                    for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
-                        add_class(&mut self.lines[line].classes, class);
+                let count = |default: usize| {
+                    caps.at(2)
+                        .map_or(default, |r| r[1..].parse::<usize>().unwrap_or(usize::MAX))
+                };
+                match on_match {
+                    OnMatch::Classes(class_map, class_active_pre) => {
+                        let name = caps.at(1).unwrap_or("");
+                        let class = class_map.iter().find(|(k, _)| *k == name).map(|(_, c)| *c);
+                        if let Some(class) = class {
+                            let end_line = line_idx.saturating_add(count(1)).min(lines.len());
+                            for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                                add_class(&mut self.lines[line].attrs, class);
+                            }
+                        }
+                        add_class_to_pre(&mut self.pre_class, class_active_pre);
+                    }
+                    OnMatch::Word => {
+                        let word = unescape(caps.at(1).unwrap_or(""));
+                        let end_line = line_idx.saturating_add(count(lines.len())).min(lines.len());
+                        for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                            let mut next_id = self.next_id;
+                            highlight_word_in_line(
+                                &mut self.lines[line],
+                                comment.token,
+                                &word,
+                                "highlighted-word",
+                                &mut next_id,
+                            );
+                            self.next_id = next_id;
+                        }
                     }
                 }
-                self.add_pre_class(class_active_pre);
+                if !global {
+                    break;
+                }
             }
+            body.push_str(&source[last..]);
             if !replaced {
+                comment.info[1] = source;
                 continue;
             }
-            body.push_str(&comment.info[1][last..]);
             // `v3ClearEndCommentPrefix`.
             if let Some((start, _)) = re_v3_end_prefix().find(&body) {
                 body.truncate(start);
@@ -404,17 +639,17 @@ impl<'t> Tree<'t> {
             } else if is_empty && comment.is_jsx_style {
                 if let Some(i) = self.span_index(line, comment.token) {
                     let from = i.saturating_sub(1);
-                    let to = (from + 3).min(self.lines[line].spans.len());
-                    self.lines[line].spans.drain(from..to);
+                    let to = (from + 3).min(self.lines[line].children.len());
+                    self.lines[line].children.drain(from..to);
                 }
             } else if is_empty {
                 for &id in comment.additional.iter().rev() {
                     if let Some(i) = self.span_index(line, id) {
-                        self.lines[line].spans.remove(i);
+                        self.lines[line].children.remove(i);
                     }
                 }
                 if let Some(i) = self.span_index(line, comment.token) {
-                    self.lines[line].spans.remove(i);
+                    self.lines[line].children.remove(i);
                 }
             } else {
                 let text = format!(
@@ -424,11 +659,11 @@ impl<'t> Tree<'t> {
                     comment.suffix.as_deref().unwrap_or("")
                 );
                 if let Some(i) = self.span_index(line, comment.token) {
-                    self.lines[line].spans[i].text = Cow::Owned(text);
+                    set_head(&mut self.lines[line].children[i], text);
                 }
                 for &id in &comment.additional {
                     if let Some(i) = self.span_index(line, id) {
-                        self.lines[line].spans[i].text = Cow::Borrowed("");
+                        set_head(&mut self.lines[line].children[i], String::new());
                     }
                 }
             }
@@ -444,13 +679,191 @@ impl<'t> Tree<'t> {
             }
         }
     }
+
+    /// `transformerRenderIndentGuides`.
+    fn indent_guides(&mut self, indent: usize) {
+        let mut empty_lines: Vec<(usize, usize)> = Vec::new();
+        let mut level = 0;
+        for line_id in self.line_ids() {
+            let line = &mut self.lines[line_id];
+            let blanks = match line.children.first() {
+                Some(Node::El(first)) => first.head().map(|text| {
+                    let end = text.find(|c| c != ' ' && c != '\t').unwrap_or(text.len());
+                    text[..end].to_owned()
+                }),
+                _ => None,
+            };
+            let Some(blanks) = blanks else {
+                empty_lines.push((line_id, level));
+                continue;
+            };
+            let ranges = indent_ranges(&blanks, indent);
+            for (empty, empty_level) in empty_lines.drain(..) {
+                let count = ranges.len().min(empty_level + 1);
+                let guides = (0..count).map(|i| {
+                    Node::El(El {
+                        id: 0,
+                        attrs: vec![
+                            Attr::Class(Class::Str("indent".into())),
+                            Attr::Style(format!("--indent-offset: {}ch;", i * indent)),
+                        ],
+                        children: Vec::new(),
+                    })
+                });
+                self.lines[empty]
+                    .children
+                    .splice(0..0, guides.collect::<Vec<_>>());
+            }
+            level = ranges.len();
+            if let Some(&(_, last)) = ranges.last() {
+                let line = &mut self.lines[line_id];
+                let Some(Node::El(first)) = line.children.first_mut() else {
+                    unreachable!()
+                };
+                let Some(Node::Text(text)) = first.children.first_mut() else {
+                    unreachable!()
+                };
+                let guides: Vec<Node<'t>> = ranges
+                    .iter()
+                    .map(|&(start, end)| {
+                        Node::El(El {
+                            id: 0,
+                            attrs: vec![Attr::Class(Class::Str("indent".into()))],
+                            children: vec![Node::Text(Cow::Owned(text[start..end].to_owned()))],
+                        })
+                    })
+                    .collect();
+                *text = Cow::Owned(text[last..].to_owned());
+                line.children.splice(0..0, guides);
+            }
+        }
+    }
+}
+
+fn add_class_to_pre(class: &mut Class, names: &str) {
+    let mut attrs = vec![Attr::Class(class.clone())];
+    add_class(&mut attrs, names);
+    let Some(Attr::Class(new)) = attrs.pop() else {
+        unreachable!()
+    };
+    *class = new;
+}
+
+fn set_head(node: &mut Node<'_>, text: String) {
+    if let Node::El(el) = node {
+        if let Some(Node::Text(head)) = el.children.first_mut() {
+            *head = Cow::Owned(text);
+        }
+    }
+}
+
+/// The matches of `/ {N}| {0,N-1}\t| {1,}$/g` in `blanks` (spaces and tabs).
+fn indent_ranges(blanks: &str, indent: usize) -> Vec<(usize, usize)> {
+    let bytes = blanks.as_bytes();
+    let mut ranges = Vec::new();
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let spaces = bytes[pos..].iter().take_while(|&&b| b == b' ').count();
+        if spaces >= indent {
+            ranges.push((pos, pos + indent));
+            pos += indent;
+        } else if bytes.get(pos + spaces) == Some(&b'\t') {
+            ranges.push((pos, pos + spaces + 1));
+            pos += spaces + 1;
+        } else if spaces > 0 && pos + spaces == bytes.len() {
+            ranges.push((pos, pos + spaces));
+            pos += spaces;
+        } else {
+            pos += 1;
+        }
+    }
+    ranges
+}
+
+/// `highlightWordInLine`.
+fn highlight_word_in_line(
+    line: &mut El<'_>,
+    ignored: usize,
+    word: &str,
+    class: &str,
+    next_id: &mut usize,
+) {
+    if word.is_empty() {
+        return;
+    }
+    let mut content = String::new();
+    text_content(&line.children, &mut content);
+    let len = utf16_len(word);
+    let mut index = index_of16(&content, word, 0);
+    while let Some(i) = index {
+        highlight_range(&mut line.children, ignored, i, len, class, next_id);
+        index = index_of16(&content, word, i + 1);
+    }
+}
+
+/// `highlightRange`.
+fn highlight_range(
+    elements: &mut Vec<Node<'_>>,
+    ignored: usize,
+    index: usize,
+    len: usize,
+    class: &str,
+    next_id: &mut usize,
+) {
+    let (index, len) = (index as i64, len as i64);
+    let mut current: i64 = 0;
+    let mut i = 0;
+    while i < elements.len() {
+        let Node::El(element) = &elements[i] else {
+            i += 1;
+            continue;
+        };
+        if element.id == ignored && ignored != 0 {
+            i += 1;
+            continue;
+        }
+        let Some(text) = element.head() else {
+            i += 1;
+            continue;
+        };
+        let text_len = utf16_len(text) as i64;
+        if current <= index + len && current + text_len > index {
+            let start = (index - current).max(0);
+            let length = len - (current - index).max(0);
+            if length == 0 {
+                i += 1;
+                continue;
+            }
+            let (start, end) = (start as usize, (start + length) as usize);
+            let mut parts = Vec::with_capacity(3);
+            let mut piece = |value: &str, highlighted: bool| {
+                *next_id += 1;
+                let mut el =
+                    element.inherit(*next_id, vec![Node::Text(Cow::Owned(value.to_owned()))]);
+                if highlighted {
+                    add_class(&mut el.attrs, class);
+                }
+                Node::El(el)
+            };
+            if start > 0 {
+                parts.push(piece(slice16(text, 0, start), false));
+            }
+            parts.push(piece(slice16(text, start, end), true));
+            if (end as i64) < text_len {
+                parts.push(piece(slice16(text, end, usize::MAX), false));
+            }
+            let count = parts.len();
+            elements.splice(i..=i, parts);
+            i += count - 1;
+        }
+        current += text_len;
+        i += 1;
+    }
 }
 
 /// `parseMetaHighlightString`, as inclusive ranges of 1-based lines.
 fn parse_meta_highlight(meta: &str) -> Vec<(f64, f64)> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex(r"\{([\d,-]+)\}", false));
-    let Some(caps) = re.captures(meta) else {
+    let Some(caps) = re_meta_lines().captures(meta) else {
         return Vec::new();
     };
     let parse = |s: &str| {
@@ -476,114 +889,660 @@ fn parse_meta_highlight(meta: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Builds the line tree of `result` and applies the transformers to it.
-fn transform<'t>(result: &'t BorrowedTokens<'t>, options: &HighlightOptions) -> Tree<'t> {
-    let mut tree = Tree::new(result);
+/// `parseMetaHighlightWords`.
+fn parse_meta_words(meta: &str) -> Vec<String> {
+    re_meta_words()
+        .captures_iter(meta)
+        .map(|caps| unescape(caps.at(1).unwrap_or("")))
+        .collect()
+}
 
-    // Line hooks run while the tree is built, before any code hook.
-    for transformer in &options.transformers {
-        if *transformer == Transformer::MetaHighlight {
-            let Some(meta) = options.meta.as_deref().filter(|m| !m.is_empty()) else {
+/// A decoration of `transformerMetaWordHighlight`, in UTF-16 offsets.
+#[derive(Clone, Copy)]
+struct Decoration {
+    start: usize,
+    end: usize,
+}
+
+/// The decorations that `transformerMetaWordHighlight` adds in `preprocess`.
+fn meta_word_decorations(code: &str, meta: &str) -> Vec<Decoration> {
+    let mut out = Vec::new();
+    for word in parse_meta_words(meta) {
+        let len = utf16_len(&word);
+        let mut cursor = 0;
+        while let Some(index) = index_of16(code, &word, cursor) {
+            out.push(Decoration {
+                start: index,
+                end: index + len,
+            });
+            cursor = index + len;
+        }
+    }
+    out
+}
+
+/// `splitTokens`: splits the tokens at the byte offsets `breakpoints`.
+fn split_tokens<'a>(lines: &mut [Vec<Token<'a>>], breakpoints: &[usize]) {
+    for line in lines.iter_mut() {
+        if !line.iter().any(|t| {
+            let end = t.offset + t.content.len();
+            breakpoints.iter().any(|&b| t.offset < b && b < end)
+        }) {
+            continue;
+        }
+        let tokens = std::mem::take(line);
+        for token in tokens {
+            let end = token.offset + token.content.len();
+            let mut last = 0;
+            for &b in breakpoints.iter().filter(|&&b| token.offset < b && b < end) {
+                let at = b - token.offset;
+                if at > last && token.content.is_char_boundary(at) {
+                    line.push(token.slice(last, at));
+                    last = at;
+                }
+            }
+            if last == 0 {
+                line.push(token);
+            } else if last < token.content.len() {
+                line.push(token.slice(last, token.content.len()));
+            }
+        }
+    }
+}
+
+/// Source positions of the decorations: `createPositionConverter`.
+struct Positions {
+    /// UTF-16 offset of each line, line endings included in the line before.
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl Positions {
+    fn new(code: &str) -> Self {
+        let mut starts = vec![0];
+        let mut offset = 0;
+        for c in code.chars() {
+            offset += c.len_utf16();
+            if c == '\n' {
+                starts.push(offset);
+            }
+        }
+        Self {
+            starts,
+            len: offset,
+        }
+    }
+
+    /// `indexToPos`: `(line, character)`.
+    fn pos(&self, index: usize) -> (usize, usize) {
+        if index == self.len {
+            let last = self.starts.len() - 1;
+            return (last, self.len - self.starts[last]);
+        }
+        let line = self.starts.partition_point(|&s| s <= index) - 1;
+        (line, index - self.starts[line])
+    }
+}
+
+/// The `transformerDecorations` that Shiki runs after every transformer.
+fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]) -> Result<()> {
+    let positions = Positions::new(code);
+    let lines = tree.line_ids();
+    if lines.len() != positions.starts.len() {
+        return Err(Error::InvalidOptions(format!(
+            "Number of lines in code element ({}) does not match the number of lines in the source ({}). Failed to apply decorations.",
+            lines.len(),
+            positions.starts.len()
+        )));
+    }
+    // `verifyIntersections`.
+    for (i, a) in decorations.iter().enumerate() {
+        for b in &decorations[i + 1..] {
+            let a_has_b_start = a.start <= b.start && b.start < a.end;
+            let a_has_b_end = a.start < b.end && b.end <= a.end;
+            let b_has_a_start = b.start <= a.start && a.start < b.end;
+            let b_has_a_end = b.start < a.end && a.end <= b.end;
+            if (a_has_b_start || a_has_b_end || b_has_a_start || b_has_a_end)
+                && !(a_has_b_start && a_has_b_end)
+                && !(b_has_a_start && b_has_a_end)
+                && !(b_has_a_start && a.start == a.end)
+                && !(a_has_b_end && b.start == b.end)
+            {
+                return Err(Error::InvalidOptions(format!(
+                    "Decorations at {} and {} intersect.",
+                    a.start, b.start
+                )));
+            }
+        }
+    }
+    let mut sorted = decorations.to_vec();
+    sorted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
+    let mut whole_lines = Vec::new();
+    for decoration in &sorted {
+        let (start_line, start) = positions.pos(decoration.start);
+        let (end_line, end) = positions.pos(decoration.end);
+        if start_line == end_line {
+            apply_line_section(tree, lines[start_line], start, Some(end))?;
+        } else if start_line < end_line {
+            apply_line_section(tree, lines[start_line], start, None)?;
+            whole_lines.extend(start_line + 1..end_line);
+            apply_line_section(tree, lines[end_line], 0, Some(end))?;
+        }
+    }
+    for &line in whole_lines.iter().rev() {
+        add_class(&mut tree.lines[lines[line]].attrs, "highlighted-word");
+    }
+    Ok(())
+}
+
+/// `applyLineSection`; `end` is `None` for the end of the line.
+fn apply_line_section(
+    tree: &mut Tree<'_>,
+    line: usize,
+    start: usize,
+    end: Option<usize>,
+) -> Result<()> {
+    let children = &tree.lines[line].children;
+    let mut start_index = (start == 0).then_some(0);
+    let mut end_index = match end {
+        None => Some(children.len()),
+        Some(0) => Some(0),
+        Some(_) => None,
+    };
+    if start_index.is_none() || end_index.is_none() {
+        let mut length = 0;
+        for (i, child) in children.iter().enumerate() {
+            length += text_len16(std::slice::from_ref(child));
+            if start_index.is_none() && length == start {
+                start_index = Some(i + 1);
+            }
+            if end_index.is_none() && Some(length) == end {
+                end_index = Some(i + 1);
+            }
+        }
+    }
+    let (Some(start_index), Some(end_index)) = (start_index, end_index) else {
+        return Err(Error::InvalidOptions(format!(
+            "Failed to find the {} index of a decoration on line {}",
+            if start_index.is_none() {
+                "start"
+            } else {
+                "end"
+            },
+            line + 1
+        )));
+    };
+    let end_index = end_index.max(start_index);
+    let count = end_index - start_index;
+    let line_el = &mut tree.lines[line];
+    if count == line_el.children.len() {
+        add_class(&mut line_el.attrs, "highlighted-word");
+    } else if count == 1 && matches!(line_el.children[start_index], Node::El(_)) {
+        if let Node::El(el) = &mut line_el.children[start_index] {
+            add_class(&mut el.attrs, "highlighted-word");
+        }
+    } else {
+        let wrapped: Vec<Node<'_>> = line_el.children.drain(start_index..end_index).collect();
+        tree.next_id += 1;
+        let mut wrapper = El {
+            id: tree.next_id,
+            attrs: Vec::new(),
+            children: wrapped,
+        };
+        add_class(&mut wrapper.attrs, "highlighted-word");
+        tree.lines[line]
+            .children
+            .insert(start_index, Node::El(wrapper));
+    }
+    Ok(())
+}
+
+/// `transformerRenderWhitespace` with `position: 'all'`.
+fn render_whitespace(tree: &mut Tree<'_>) {
+    let mut next_id = tree.next_id;
+    for line_id in tree.line_ids() {
+        let line = &mut tree.lines[line_id];
+        let children = std::mem::take(&mut line.children);
+        for node in children {
+            let Node::El(token) = &node else {
+                line.children.push(node);
                 continue;
             };
-            let ranges = parse_meta_highlight(meta);
-            for (i, line) in tree.lines.iter_mut().enumerate() {
-                let n = (i + 1) as f64;
-                if ranges.iter().any(|&(a, b)| a <= n && n <= b) {
-                    add_class(&mut line.classes, "highlighted");
+            let parts: Vec<&str> = match token.head() {
+                Some(text) if !text.is_empty() => split_space_tab(text),
+                _ => Vec::new(),
+            };
+            if parts.len() <= 1 {
+                line.children.push(node);
+                continue;
+            }
+            for part in parts {
+                next_id += 1;
+                let mut clone =
+                    token.inherit(next_id, vec![Node::Text(Cow::Owned(part.to_owned()))]);
+                let class = match part {
+                    " " => Some("space"),
+                    "\t" => Some("tab"),
+                    _ => None,
+                };
+                if let Some(class) = class {
+                    add_class(&mut clone.attrs, class);
+                    remove_style(&mut clone.attrs);
+                }
+                line.children.push(Node::El(clone));
+            }
+        }
+    }
+    tree.next_id = next_id;
+}
+
+/// `text.split(/([ \t])/).filter(i => i.length)`.
+fn split_space_tab(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        if c == ' ' || c == '\t' {
+            if start < i {
+                parts.push(&text[start..i]);
+            }
+            parts.push(&text[i..i + 1]);
+            start = i + 1;
+        }
+    }
+    if start < text.len() {
+        parts.push(&text[start..]);
+    }
+    parts
+}
+
+/// `transformerRemoveNotationEscape`: the first `[\!code` of each text node.
+fn remove_notation_escape(nodes: &mut [Node<'_>]) {
+    for node in nodes {
+        match node {
+            Node::El(el) => remove_notation_escape(&mut el.children),
+            Node::Text(text) => {
+                if let Some(i) = text.find("[\\!code") {
+                    let mut value = String::with_capacity(text.len() - 1);
+                    value.push_str(&text[..i + 1]);
+                    value.push_str(&text[i + 2..]);
+                    *text = Cow::Owned(value);
                 }
             }
         }
     }
+}
 
+/// The indentation of `transformerRenderIndentGuides`, or `None` to skip it.
+fn indent_size(meta: Option<&str>) -> Option<usize> {
+    let raw = meta
+        .and_then(|meta| re_indent_meta().captures(meta))
+        .and_then(|caps| caps.at(1).map(str::to_owned));
+    match raw {
+        None => Some(2),
+        Some(value) => value.parse::<usize>().ok().filter(|&n| n > 0),
+    }
+}
+
+/// `transformerRemoveComments`: drops comment tokens, and the lines that had
+/// a comment and nothing else but whitespace.
+fn remove_comments(lines: &mut Vec<Vec<Token<'_>>>, ranges: &[(usize, usize)]) {
+    let is_comment = |token: &Token<'_>| {
+        let (start, end) = (token.offset, token.offset + token.content.len());
+        let i = ranges.partition_point(|r| r.1 <= start);
+        ranges.get(i).is_some_and(|r| r.0 < end)
+    };
+    lines.retain_mut(|line| {
+        let before = line.len();
+        line.retain(|token| !is_comment(token));
+        !(line.len() < before && line.iter().all(|t| js_trim(t.content).is_empty()))
+    });
+}
+
+/// Builds the tree of `result` and runs the transformers on it.
+fn transform<'a>(
+    highlighter: &Highlighter,
+    code: &'a str,
+    mut result: BorrowedTokens<'a>,
+    options: &HighlightOptions,
+) -> Result<(Tree<'a>, BorrowedTokens<'a>, bool)> {
+    let transformers = &options.transformers;
+    let meta = options.meta.as_deref().filter(|m| !m.is_empty());
+    let style_to_class = transformers.contains(&Transformer::StyleToClass);
+
+    // `preprocess`.
+    let decorations = match meta {
+        Some(meta) if transformers.contains(&Transformer::MetaWordHighlight) => {
+            meta_word_decorations(code, meta)
+        }
+        _ => Vec::new(),
+    };
+
+    // `tokens`.
+    let mut tokens = std::mem::take(&mut result.tokens);
+    for transformer in transformers {
+        match transformer {
+            Transformer::RemoveComments => {
+                let ranges = crate::tokens::comment_ranges(highlighter, code, options)?;
+                remove_comments(&mut tokens, &ranges);
+            }
+            Transformer::StyleToClass => {
+                for token in tokens.iter().flatten().filter(|t| t.has_html_style()) {
+                    highlighter.style_class(&token.style_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    if !decorations.is_empty() {
+        let mut breakpoints: Vec<usize> = decorations
+            .iter()
+            .flat_map(|d| [d.start, d.end])
+            .map(|i| byte_index(code, i))
+            .collect();
+        breakpoints.sort_unstable();
+        breakpoints.dedup();
+        split_tokens(&mut tokens, &breakpoints);
+    }
+
+    // `span` and `line`, while the tree is built.
+    let meta_lines = match meta {
+        Some(meta) if transformers.contains(&Transformer::MetaHighlight) => {
+            Some(parse_meta_highlight(meta))
+        }
+        _ => None,
+    };
+    let mut next_id = 0;
+    let mut lines = Vec::with_capacity(tokens.len());
+    let mut children = Vec::with_capacity(tokens.len() * 2);
+    for (i, line_tokens) in tokens.iter().enumerate() {
+        if i > 0 {
+            children.push(Child::Newline);
+        }
+        children.push(Child::Line(i));
+        let mut nodes = Vec::with_capacity(line_tokens.len());
+        for token in line_tokens {
+            next_id += 1;
+            let style = token.style_string();
+            let attrs = if style_to_class && token.has_html_style() {
+                vec![Attr::Class(Class::Str(highlighter.style_class(&style)))]
+            } else if style.is_empty() {
+                Vec::new()
+            } else if style_to_class {
+                let class = highlighter.style_class(&style);
+                vec![Attr::Class(Class::List(Rc::new(RefCell::new(vec![class]))))]
+            } else {
+                vec![Attr::Style(style)]
+            };
+            nodes.push(Node::El(El {
+                id: next_id,
+                attrs,
+                children: vec![Node::Text(Cow::Borrowed(token.content))],
+            }));
+        }
+        let mut line = El {
+            id: 0,
+            attrs: vec![Attr::Class(Class::Str("line".into()))],
+            children: nodes,
+        };
+        for transformer in transformers {
+            match transformer {
+                Transformer::MetaHighlight => {
+                    let n = (i + 1) as f64;
+                    if let Some(ranges) = &meta_lines {
+                        if ranges.iter().any(|&(a, b)| a <= n && n <= b) {
+                            add_class(&mut line.attrs, "highlighted");
+                        }
+                    }
+                }
+                Transformer::RenderLineNumber => {
+                    line.children.insert(
+                        0,
+                        Node::El(El {
+                            id: 0,
+                            attrs: vec![Attr::Class(Class::Str("line-number".into()))],
+                            children: vec![Node::Text(Cow::Owned((i + 1).to_string()))],
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        lines.push(line);
+    }
+    let pre_style = options.root_style.then(|| {
+        result
+            .root_style
+            .clone()
+            .unwrap_or_else(|| format!("background-color:{};color:{}", result.bg, result.fg))
+    });
+    let mut tree = Tree {
+        pre_class: Class::Str(format!("shiki {}", result.theme_name)),
+        pre_style,
+        lines,
+        children,
+        next_id,
+    };
+
+    // `code`.
     let mut comments: Option<Vec<Comment>> = None;
-    for transformer in &options.transformers {
-        let (regex, class_map, pre): (&Regex, &[(&str, &str)], &str) = match transformer {
+    let mut line_breaks = true;
+    for transformer in transformers {
+        let (regex, global, on_match): (&Regex, bool, OnMatch<'_>) = match transformer {
             Transformer::NotationDiff => (
                 re_diff(),
-                &[("++", "diff add"), ("--", "diff remove")],
-                "has-diff",
+                true,
+                OnMatch::Classes(&[("++", "diff add"), ("--", "diff remove")], "has-diff"),
             ),
             Transformer::NotationHighlight => (
                 re_highlight(),
-                &[("highlight", "highlighted"), ("hl", "highlighted")],
-                "has-highlighted",
+                true,
+                OnMatch::Classes(
+                    &[("highlight", "highlighted"), ("hl", "highlighted")],
+                    "has-highlighted",
+                ),
             ),
-            Transformer::NotationFocus => (re_focus(), &[("focus", "focused")], "has-focused"),
+            Transformer::NotationFocus => (
+                re_focus(),
+                true,
+                OnMatch::Classes(&[("focus", "focused")], "has-focused"),
+            ),
             Transformer::NotationErrorLevel => (
                 re_error_level(),
-                &[
-                    ("error", "highlighted error"),
-                    ("warning", "highlighted warning"),
-                    ("info", "highlighted info"),
-                ],
-                "has-highlighted",
+                true,
+                OnMatch::Classes(
+                    &[
+                        ("error", "highlighted error"),
+                        ("warning", "highlighted warning"),
+                        ("info", "highlighted info"),
+                    ],
+                    "has-highlighted",
+                ),
             ),
-            Transformer::MetaHighlight => continue,
+            Transformer::NotationWordHighlight => (re_word(), false, OnMatch::Word),
+            Transformer::RemoveLineBreak => {
+                tree.children.retain(|c| *c != Child::Newline);
+                line_breaks = false;
+                continue;
+            }
+            Transformer::RemoveNotationEscape => {
+                for line in tree.line_ids() {
+                    remove_notation_escape(&mut tree.lines[line].children);
+                }
+                continue;
+            }
+            Transformer::RenderIndentGuides => {
+                if let Some(indent) = indent_size(meta) {
+                    tree.indent_guides(indent);
+                }
+                continue;
+            }
+            _ => continue,
         };
         if comments.is_none() {
             let jsx = matches!(options.lang.as_str(), "jsx" | "tsx");
             comments = Some(tree.parse_comments(jsx));
         }
-        tree.notation(comments.as_mut().unwrap(), regex, class_map, pre);
+        tree.notation(comments.as_mut().unwrap(), regex, global, &on_match);
     }
-    tree
+    if !decorations.is_empty() {
+        apply_decorations(&mut tree, code, &decorations)?;
+    }
+
+    // `pre`.
+    if style_to_class {
+        if let Some(style) = tree.pre_style.take().filter(|s| !s.is_empty()) {
+            let class = highlighter.style_class(&style);
+            add_class_to_pre(&mut tree.pre_class, &class);
+        }
+    }
+
+    // `root`.
+    if transformers.contains(&Transformer::RenderWhitespace) {
+        render_whitespace(&mut tree);
+    }
+    Ok((tree, result, line_breaks))
 }
 
-/// Renders `result` like `tokens_to_html`, then applies the transformers.
-pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
-    let tree = transform(result, options);
+fn write_attrs(out: &mut String, attrs: &[Attr]) {
+    for attr in attrs {
+        match attr {
+            Attr::Class(class) => {
+                out.push_str(" class=\"");
+                escape_attribute(out, &class_value(class));
+            }
+            Attr::Style(style) => {
+                out.push_str(" style=\"");
+                escape_attribute(out, style);
+            }
+        }
+        out.push('"');
+    }
+}
+
+fn write_nodes(out: &mut String, nodes: &[Node<'_>]) {
+    for node in nodes {
+        match node {
+            Node::El(el) => {
+                out.push_str("<span");
+                write_attrs(out, &el.attrs);
+                out.push('>');
+                write_nodes(out, &el.children);
+                out.push_str("</span>");
+            }
+            Node::Text(text) => escape_text(text, out),
+        }
+    }
+}
+
+/// Renders `result` like `tokens_to_html`, with the transformers.
+pub(crate) fn tokens_to_html(
+    highlighter: &Highlighter,
+    code: &str,
+    result: BorrowedTokens<'_>,
+    options: &HighlightOptions,
+) -> Result<String> {
+    let (tree, _, _) = transform(highlighter, code, result, options)?;
     let mut out = String::new();
     out.push_str("<pre class=\"");
-    escape_attribute(&mut out, &tree.pre_classes.join(" "));
+    escape_attribute(&mut out, &class_value(&tree.pre_class));
     out.push('"');
-    pre_attributes(&mut out, result, options);
+    if let Some(style) = &tree.pre_style {
+        out.push_str(" style=\"");
+        escape_attribute(&mut out, style);
+        out.push('"');
+    }
+    if let Some(tabindex) = &options.tabindex {
+        out.push_str(" tabindex=\"");
+        escape_attribute(&mut out, tabindex);
+        out.push('"');
+    }
     out.push_str("><code>");
     for child in &tree.children {
         match child {
             Child::Newline => out.push('\n'),
             Child::Line(i) => {
                 let line = &tree.lines[*i];
-                out.push_str("<span class=\"");
-                escape_attribute(&mut out, &line.classes.join(" "));
-                out.push_str("\">");
-                for span in &line.spans {
-                    write_token(&mut out, span.token, &span.text);
-                }
+                out.push_str("<span");
+                write_attrs(&mut out, &line.attrs);
+                out.push('>');
+                write_nodes(&mut out, &line.children);
                 out.push_str("</span>");
             }
         }
     }
     out.push_str("</code></pre>");
-    out
+    Ok(out)
 }
 
-/// The lines of `result` after the transformers, with owned tokens.
+fn to_line_nodes(nodes: &[Node<'_>]) -> Vec<LineNode> {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::El(el) => LineNode::Span(Span {
+                attributes: el
+                    .attrs
+                    .iter()
+                    .map(|attr| match attr {
+                        Attr::Class(class) => ("class".to_owned(), class_value(class)),
+                        Attr::Style(style) => ("style".to_owned(), style.clone()),
+                    })
+                    .collect(),
+                children: to_line_nodes(&el.children),
+            }),
+            Node::Text(text) => LineNode::Text(text.as_ref().to_owned()),
+        })
+        .collect()
+}
+
+/// The lines of `result` after the transformers.
 pub(crate) fn tokens_to_lines(
+    highlighter: &Highlighter,
+    code: &str,
     result: BorrowedTokens<'_>,
     options: &HighlightOptions,
-) -> HighlightedCode {
+) -> Result<HighlightedCode> {
     if options.transformers.is_empty() {
         let class = format!("shiki {}", result.theme_name);
+        let style = options.root_style.then(|| {
+            result
+                .root_style
+                .clone()
+                .unwrap_or_else(|| format!("background-color:{};color:{}", result.bg, result.fg))
+        });
         let lines = result
             .tokens
-            .into_iter()
+            .iter()
             .map(|line| HighlightedLine {
                 class: "line".to_owned(),
-                tokens: line.into_iter().map(Token::into_themed).collect(),
+                children: line
+                    .iter()
+                    .map(|token| {
+                        let style = token.style_string();
+                        LineNode::Span(Span {
+                            attributes: if style.is_empty() {
+                                Vec::new()
+                            } else {
+                                vec![("style".to_owned(), style)]
+                            },
+                            children: vec![LineNode::Text(token.content.to_owned())],
+                        })
+                    })
+                    .collect(),
             })
             .collect();
-        return HighlightedCode {
+        return Ok(HighlightedCode {
             class,
+            style,
             lines,
+            line_breaks: true,
             trailing_newline: false,
             fg: result.fg,
             bg: result.bg,
             theme_name: result.theme_name,
             root_style: result.root_style,
-        };
+        });
     }
-    let tree = transform(&result, options);
+    let (tree, result, line_breaks) = transform(highlighter, code, result, options)?;
     let lines = tree
         .children
         .iter()
@@ -592,24 +1551,27 @@ pub(crate) fn tokens_to_lines(
             Child::Newline => None,
         })
         .map(|line| HighlightedLine {
-            class: line.classes.join(" "),
-            tokens: line
-                .spans
+            class: line
+                .attrs
                 .iter()
-                .map(|span| span.token.to_themed(span.text.as_ref().to_owned()))
-                .collect(),
+                .find_map(|attr| match attr {
+                    Attr::Class(class) => Some(class_value(class)),
+                    Attr::Style(_) => None,
+                })
+                .unwrap_or_default(),
+            children: to_line_nodes(&line.children),
         })
         .collect();
-    let class = tree.pre_classes.join(" ");
     let trailing_newline = tree.children.len() > 1 && tree.children.last() == Some(&Child::Newline);
-    drop(tree);
-    HighlightedCode {
-        class,
+    Ok(HighlightedCode {
+        class: class_value(&tree.pre_class),
+        style: tree.pre_style.clone(),
         lines,
+        line_breaks,
         trailing_newline,
         fg: result.fg,
         bg: result.bg,
         theme_name: result.theme_name,
         root_style: result.root_style,
-    }
+    })
 }

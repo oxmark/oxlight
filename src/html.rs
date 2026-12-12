@@ -47,9 +47,6 @@ fn attribute(out: &mut String, name: &str, value: &str) {
 
 /// Renders tokens to the `<pre class="shiki">` markup of Shiki.
 pub(crate) fn tokens_to_html(result: &BorrowedTokens<'_>, options: &HighlightOptions) -> String {
-    if !options.transformers.is_empty() {
-        return crate::transformers::tokens_to_html(result, options);
-    }
     let mut out = String::with_capacity(
         result
             .tokens
