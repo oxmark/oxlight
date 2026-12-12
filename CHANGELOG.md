@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/oxmark/oxlight/compare/v0.1.3...v0.2.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* replace Oniguruma with ferroni's multi-pattern scanner ([#37](https://github.com/oxmark/oxlight/issues/37))
+
+### Performance Improvements
+
+* replace Oniguruma with ferroni's multi-pattern scanner ([#37](https://github.com/oxmark/oxlight/issues/37)) ([73efe10](https://github.com/oxmark/oxlight/commit/73efe108df6bb9ce639360cfbb49c9195805572b))
+* reset Oniguruma capture slots lazily between start positions ([#35](https://github.com/oxmark/oxlight/issues/35)) ([3caaef4](https://github.com/oxmark/oxlight/commit/3caaef468b6aaf0722ead5be81fb99a061669bd7))
+* skip regexes that cannot match a line ([#34](https://github.com/oxmark/oxlight/issues/34)) ([4e70325](https://github.com/oxmark/oxlight/commit/4e703258123cd8c2d85155d6a3e544d0c22b38b7))
+* tokenize once for all themes ([#33](https://github.com/oxmark/oxlight/issues/33)) ([22b3a1c](https://github.com/oxmark/oxlight/commit/22b3a1c9c2a1e72defcd2d1f2333540e05e93e0f))
+
 ## [0.1.3](https://github.com/oxmark/oxlight/compare/v0.1.2...v0.1.3) (2026-12-11)
 
 
