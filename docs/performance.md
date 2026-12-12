@@ -99,6 +99,10 @@ Inputs:
 - **JavaScript**: 48 KB, Shiki 4.6.0's `dist/*.mjs` (from
   `scripts/fixtures/node_modules/shiki`), concatenated.
 
+This table is the state of 2026-12-08, with Oniguruma. For oxlight 0.2.0
+(ferroni), see [ferroni's scanner](#ferronis-scanner-2026-12-11): 5 to 13
+times faster than Shiki on the same inputs.
+
 Linux x86_64 cloud container (4 vCPU Xeon @ 2.30 GHz), Rust 1.97.0,
 Node 22.23, measured on 2026-12-08 at `8a789c8`. Shared cloud hosts are
 noisy, so read the ratios. Two alternated sessions, averaged:
