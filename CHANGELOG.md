@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/oxmark/oxlight/compare/v0.2.0...v0.3.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* HighlightedLine has children (LineNode spans and text) instead of tokens, and HighlightedCode gains style and line_breaks.
+
+### Features
+
+* port the remaining transformers of @shikijs/transformers ([#39](https://github.com/oxmark/oxlight/issues/39)) ([47e557d](https://github.com/oxmark/oxlight/commit/47e557dc798ec376d6db6c9202d4e2cc0fea0b03))
+
 ## [0.2.0](https://github.com/oxmark/oxlight/compare/v0.1.3...v0.2.0) (2026-12-12)
 
 
