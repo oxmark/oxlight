@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/oxmark/oxlight/compare/v0.3.0...v0.3.1) (2026-12-14)
+
+
+### Miscellaneous Chores
+
+* follow Shiki 4.6.1 ([#46](https://github.com/oxmark/oxlight/issues/46)) ([d944f50](https://github.com/oxmark/oxlight/commit/d944f50831d158829ce6a80130a643a32defe2ee)), closes [#21](https://github.com/oxmark/oxlight/issues/21) [#22](https://github.com/oxmark/oxlight/issues/22)
+
 ## [0.3.0](https://github.com/oxmark/oxlight/compare/v0.2.0...v0.3.0) (2026-12-12)
 
 
