@@ -7,8 +7,8 @@
     "generate": "node generate.mjs"
   },
   "dependencies": {
-    "@shikijs/transformers": "4.6.0",
-    "shiki": "4.6.0",
+    "@shikijs/transformers": "4.6.1",
+    "shiki": "4.6.1",
     "tm-grammars": "1.32.22",
     "tm-themes": "*"
   }

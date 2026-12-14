@@ -80,7 +80,7 @@ In Rust, load all three grammars with `load_language_json` on the same
 ### Embedding Shiki grammars in a binary
 
 Enable Oxlight's `bundled-grammars` Cargo feature. From an Oxlight source checkout,
-generate a pack directly from `tm-grammars` 1.32.22 using Shiki 4.6.0's rules
+generate a pack directly from `tm-grammars` 1.32.22 using Shiki 4.6.1's rules
 for language IDs, aliases and dependencies:
 
 ```sh
