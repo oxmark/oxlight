@@ -1,7 +1,7 @@
 # Fixture licenses
 
 The grammars and themes in this folder are test fixtures, copied from the
-[Shiki](https://shiki.style) bundles (`@shikijs/langs` and `@shikijs/themes` 4.6.0),
+[Shiki](https://shiki.style) bundles (`@shikijs/langs` and `@shikijs/themes` 4.6.1),
 which redistribute them from [tm-grammars](https://github.com/shikijs/textmate-grammars-themes).
 Each one keeps its original license, listed below.
 
