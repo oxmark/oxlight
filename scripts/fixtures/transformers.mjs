@@ -149,6 +149,11 @@ const s = "// not a comment"` },
   { name: 'meta-word-repeated', lang: 'typescript', transformers: ['meta-word-highlight'], meta: '/aa/ /aa/', code: 'aaaa aa' },
   { name: 'meta-word-overlap', lang: 'typescript', transformers: ['meta-word-highlight'], meta: '/ab/ /bc/', code: 'abc' },
   { name: 'indent-guides-tabs', lang: 'python', transformers: ['render-indent-guides'], meta: '{indent:4}', code: 'if x:\n\tif y:\n\t\tz()\n  \t w()\n' },
+  { name: 'word-notation-astral', lang: 'typescript', transformers: ['notation-highlight-word'], code: "// [!code word:🦀]\nconst c = '🦀 🦀🦀x🦀'" },
+  { name: 'word-notation-overlapping', lang: 'typescript', transformers: ['notation-highlight-word'], code: '// [!code word:aba]\nconst s = "ababa aba" + ababa' },
+  { name: 'word-notation-many', lang: 'typescript', transformers: ['notation-highlight-word'], code: '// [!code word:a:3]\n' + 'a+a*a+'.repeat(20) + '\nconst a = [a, a]\na' },
+  { name: 'meta-word-astral', lang: 'typescript', transformers: ['meta-word-highlight'], meta: '/🦀/', code: "const c = '🦀 🦀🦀x🦀'\n// 🦀" },
+  { name: 'meta-word-many', lang: 'typescript', transformers: ['meta-word-highlight'], meta: '/a/ /bb/', code: 'aaa bb a\nconst a = [a, "abba", bbb]\na' },
   { name: 'meta-word-after-line-removed', lang: 'typescript', transformers: ['notation-diff', 'meta-word-highlight'], meta: '/a/', code: 'const a = 1\n// [!code ++]\nb()' },
 ]
 

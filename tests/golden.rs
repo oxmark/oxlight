@@ -89,6 +89,11 @@ fn check(cases: Vec<(String, String, String)>) {
             let (sample, theme) = name.split_once("__").unwrap();
             HighlightOptions::new(sample.split('.').nth(1).unwrap(), theme)
         };
+        // Compiling a grammar's regexes counts against the per-line time
+        // limit, which a slow runner of debug builds can reach: the rest of
+        // the line then stays unstyled.
+        let mut opts = opts;
+        opts.tokenize_time_limit = None;
         total += 1;
         let actual = h.code_to_html(&code, &opts).unwrap();
         if actual != expected {

@@ -189,6 +189,22 @@ fn byte_index(s: &str, index: usize) -> usize {
     s.len()
 }
 
+/// [`byte_index`] of each of the sorted `indices`, in place, in one pass.
+fn byte_indices(s: &str, indices: &mut [usize]) {
+    let mut chars = s.char_indices().peekable();
+    let mut units = 0;
+    for index in indices {
+        while let Some(&(_, c)) = chars.peek() {
+            if units + c.len_utf16() > *index {
+                break;
+            }
+            units += c.len_utf16();
+            chars.next();
+        }
+        *index = chars.peek().map_or(s.len(), |&(i, _)| i);
+    }
+}
+
 /// `s.slice(start, end)` in UTF-16 units.
 fn slice16(s: &str, start: usize, end: usize) -> &str {
     let start = byte_index(s, start);
@@ -196,10 +212,31 @@ fn slice16(s: &str, start: usize, end: usize) -> &str {
     &s[start..end]
 }
 
-/// `s.indexOf(needle, from)` in UTF-16 units.
-fn index_of16(s: &str, needle: &str, from: usize) -> Option<usize> {
-    let from = byte_index(s, from);
-    s[from..].find(needle).map(|i| utf16_len(&s[..from + i]))
+/// The UTF-16 indices of `needle` in `s`, like successive `s.indexOf(needle,
+/// from)` calls: `from` is the previous index plus one when `overlapping`,
+/// and the previous index plus the needle's length otherwise. `needle` must
+/// not be empty.
+fn indices16<'a>(
+    s: &'a str,
+    needle: &'a str,
+    overlapping: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    // `from` is a byte offset; `seen` bytes of `s` count `units` UTF-16 units.
+    let (mut from, mut seen, mut units) = (0, 0, 0);
+    std::iter::from_fn(move || {
+        let at = from + s.get(from..)?.find(needle)?;
+        units += utf16_len(&s[seen..at]);
+        seen = at;
+        // An index inside a surrogate pair cannot start a match, so one unit
+        // further is the next character.
+        from = at
+            + if overlapping {
+                s[at..].chars().next().map_or(1, char::len_utf8)
+            } else {
+                needle.len()
+            };
+        Some(units)
+    })
 }
 
 /// `text.replace(/\\(.)/g, "$1")`.
@@ -794,14 +831,23 @@ fn highlight_word_in_line(
     let mut content = String::new();
     text_content(&line.children, &mut content);
     let len = utf16_len(word);
-    let mut index = index_of16(&content, word, 0);
-    while let Some(i) = index {
-        highlight_range(&mut line.children, ignored, i, len, class, next_id);
-        index = index_of16(&content, word, i + 1);
+    let mut resume = (0, 0);
+    for i in indices16(&content, word, true) {
+        highlight_range(
+            &mut line.children,
+            ignored,
+            i,
+            len,
+            class,
+            next_id,
+            &mut resume,
+        );
     }
 }
 
-/// `highlightRange`.
+/// `highlightRange`. `resume` is an element index and its UTF-16 offset
+/// where the search may start: ranges come in increasing order, and the
+/// elements before the first one a range reaches stay as they are.
 fn highlight_range(
     elements: &mut Vec<Node<'_>>,
     ignored: usize,
@@ -809,11 +855,16 @@ fn highlight_range(
     len: usize,
     class: &str,
     next_id: &mut usize,
+    resume: &mut (usize, i64),
 ) {
     let (index, len) = (index as i64, len as i64);
-    let mut current: i64 = 0;
-    let mut i = 0;
+    let (mut i, mut current) = *resume;
+    let mut resumed = false;
     while i < elements.len() {
+        if current > index + len {
+            // No later element can reach the range.
+            break;
+        }
         let Node::El(element) = &elements[i] else {
             i += 1;
             continue;
@@ -827,12 +878,17 @@ fn highlight_range(
             continue;
         };
         let text_len = utf16_len(text) as i64;
+        if !resumed && current + text_len > index {
+            *resume = (i, current);
+            resumed = true;
+        }
         if current <= index + len && current + text_len > index {
             let start = (index - current).max(0);
             let length = len - (current - index).max(0);
             if length == 0 {
-                i += 1;
-                continue;
+                // Shiki then skips the element without counting its text,
+                // so every later element also gets a length of 0.
+                break;
             }
             let (start, end) = (start as usize, (start + length) as usize);
             let mut parts = Vec::with_capacity(3);
@@ -909,32 +965,34 @@ fn meta_word_decorations(code: &str, meta: &str) -> Vec<Decoration> {
     let mut out = Vec::new();
     for word in parse_meta_words(meta) {
         let len = utf16_len(&word);
-        let mut cursor = 0;
-        while let Some(index) = index_of16(code, &word, cursor) {
-            out.push(Decoration {
-                start: index,
-                end: index + len,
-            });
-            cursor = index + len;
-        }
+        out.extend(indices16(code, &word, false).map(|index| Decoration {
+            start: index,
+            end: index + len,
+        }));
     }
     out
 }
 
 /// `splitTokens`: splits the tokens at the byte offsets `breakpoints`.
 fn split_tokens<'a>(lines: &mut [Vec<Token<'a>>], breakpoints: &[usize]) {
+    // The sorted breakpoints strictly inside `start..end`.
+    let inside = |start: usize, end: usize| {
+        let from = breakpoints.partition_point(|&b| b <= start);
+        let to = breakpoints.partition_point(|&b| b < end);
+        &breakpoints[from..to.max(from)]
+    };
     for line in lines.iter_mut() {
-        if !line.iter().any(|t| {
-            let end = t.offset + t.content.len();
-            breakpoints.iter().any(|&b| t.offset < b && b < end)
-        }) {
+        let (Some(first), Some(last)) = (line.first(), line.last()) else {
+            continue;
+        };
+        if inside(first.offset, last.offset + last.content.len()).is_empty() {
             continue;
         }
         let tokens = std::mem::take(line);
         for token in tokens {
             let end = token.offset + token.content.len();
             let mut last = 0;
-            for &b in breakpoints.iter().filter(|&&b| token.offset < b && b < end) {
+            for &b in inside(token.offset, end) {
                 let at = b - token.offset;
                 if at > last && token.content.is_char_boundary(at) {
                     line.push(token.slice(last, at));
@@ -995,8 +1053,13 @@ fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]
             positions.starts.len()
         )));
     }
-    // `verifyIntersections`.
-    for (i, a) in decorations.iter().enumerate() {
+    let mut sorted = decorations.to_vec();
+    sorted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
+    // `verifyIntersections`, which compares every pair. Non-empty decorations
+    // that do not overlap never intersect, and need no pair checked.
+    let disjoint = sorted.iter().all(|d| d.start < d.end)
+        && sorted.windows(2).all(|pair| pair[0].start >= pair[1].end);
+    for (i, a) in decorations.iter().enumerate().filter(|_| !disjoint) {
         for b in &decorations[i + 1..] {
             let a_has_b_start = a.start <= b.start && b.start < a.end;
             let a_has_b_end = a.start < b.end && b.end <= a.end;
@@ -1015,8 +1078,19 @@ fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]
             }
         }
     }
-    let mut sorted = decorations.to_vec();
-    sorted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
+    if disjoint {
+        let spans: Vec<_> = sorted
+            .iter()
+            .map(|d| (positions.pos(d.start), positions.pos(d.end)))
+            .collect();
+        if spans.iter().all(|((start, _), (end, _))| start == end) {
+            for group in spans.chunk_by(|a, b| a.0 .0 == b.0 .0) {
+                let sections: Vec<_> = group.iter().map(|&((_, s), (_, e))| (s, e)).collect();
+                apply_line_sections(tree, lines[group[0].0 .0], &sections)?;
+            }
+            return Ok(());
+        }
+    }
     let mut whole_lines = Vec::new();
     for decoration in &sorted {
         let (start_line, start) = positions.pos(decoration.start);
@@ -1032,6 +1106,77 @@ fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]
     for &line in whole_lines.iter().rev() {
         add_class(&mut tree.lines[lines[line]].attrs, "highlighted-word");
     }
+    Ok(())
+}
+
+/// [`apply_line_section`] of each of `sections`, which are on one line,
+/// non-empty, disjoint and sorted by descending start, in one pass over the
+/// line instead of one per section.
+fn apply_line_sections(
+    tree: &mut Tree<'_>,
+    line: usize,
+    sections: &[(usize, usize)],
+) -> Result<()> {
+    let children = &mut tree.lines[line].children;
+    // `ends[i]`: the UTF-16 length of the first `i + 1` children.
+    let ends: Vec<usize> = children
+        .iter()
+        .scan(0, |length, child| {
+            *length += text_len16(std::slice::from_ref(child));
+            Some(*length)
+        })
+        .collect();
+    let index = |position: usize| {
+        if position == 0 {
+            return Some(0);
+        }
+        let i = ends.partition_point(|&end| end < position);
+        (ends.get(i) == Some(&position)).then_some(i + 1)
+    };
+    // Children ranges to wrap, by descending start, with their ids.
+    let mut wraps = Vec::new();
+    for &(start, end) in sections {
+        let (start_index, end_index) = match (index(start), index(end)) {
+            (Some(s), Some(e)) => (s, e.max(s)),
+            (s, _) => {
+                return Err(Error::InvalidOptions(format!(
+                    "Failed to find the {} index of a decoration on line {}",
+                    if s.is_none() { "start" } else { "end" },
+                    line + 1
+                )))
+            }
+        };
+        let count = end_index - start_index;
+        // Sections later on the line wrap only children after this one, so
+        // the count of children is the same as when wrapping one by one.
+        if count == children.len() {
+            add_class(&mut tree.lines[line].attrs, "highlighted-word");
+            return Ok(());
+        }
+        if let (1, Node::El(el)) = (count, &mut children[start_index]) {
+            add_class(&mut el.attrs, "highlighted-word");
+            continue;
+        }
+        tree.next_id += 1;
+        wraps.push((start_index, end_index, tree.next_id));
+    }
+    if wraps.is_empty() {
+        return Ok(());
+    }
+    let mut old = std::mem::take(children).into_iter();
+    let mut taken = 0;
+    for &(start_index, end_index, id) in wraps.iter().rev() {
+        children.extend(old.by_ref().take(start_index - taken));
+        let mut wrapper = El {
+            id,
+            attrs: Vec::new(),
+            children: old.by_ref().take(end_index - start_index).collect(),
+        };
+        add_class(&mut wrapper.attrs, "highlighted-word");
+        children.push(Node::El(wrapper));
+        taken = end_index;
+    }
+    children.extend(old);
     Ok(())
 }
 
@@ -1234,12 +1379,11 @@ fn transform<'a>(
         }
     }
     if !decorations.is_empty() {
-        let mut breakpoints: Vec<usize> = decorations
-            .iter()
-            .flat_map(|d| [d.start, d.end])
-            .map(|i| byte_index(code, i))
-            .collect();
+        let mut breakpoints: Vec<usize> =
+            decorations.iter().flat_map(|d| [d.start, d.end]).collect();
         breakpoints.sort_unstable();
+        breakpoints.dedup();
+        byte_indices(code, &mut breakpoints);
         breakpoints.dedup();
         split_tokens(&mut tokens, &breakpoints);
     }
