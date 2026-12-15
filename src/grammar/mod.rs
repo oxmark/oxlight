@@ -217,7 +217,28 @@ pub(crate) struct StateStack {
     end_rule: Option<Arc<str>>,
     name_scopes_list: Rc<AttributedScopeStack>,
     content_name_scopes_list: Rc<AttributedScopeStack>,
-    depth: usize,
+    /// Whether this frame's rule is a begin/while rule.
+    is_while: bool,
+    /// The nearest frame below this one whose rule is a begin/while rule:
+    /// each line checks the while conditions without walking the whole stack.
+    while_parent: Option<Rc<StateStack>>,
+}
+
+/// Frees the stack frame by frame: a recursive drop of a deep stack (one
+/// frame per open bracket) would overflow the thread's stack.
+impl Drop for StateStack {
+    fn drop(&mut self) {
+        // The parent chain still holds the frame `while_parent` points to.
+        drop(self.while_parent.take());
+        let mut parent = self.parent.take();
+        while let Some(frame) = parent {
+            let Some(mut frame) = Rc::into_inner(frame) else {
+                break;
+            };
+            drop(frame.while_parent.take());
+            parent = frame.parent.take();
+        }
+    }
 }
 
 impl StateStack {
@@ -241,6 +262,7 @@ impl StateStack {
     fn push(
         self: &Rc<Self>,
         rule_id: RuleId,
+        is_while: bool,
         enter_pos: i64,
         anchor_pos: i64,
         line_id: usize,
@@ -252,6 +274,12 @@ impl StateStack {
         Rc::new(Self {
             parent: Some(self.clone()),
             rule_id,
+            is_while,
+            while_parent: if self.is_while {
+                Some(self.clone())
+            } else {
+                self.while_parent.clone()
+            },
             enter_pos,
             anchor_pos,
             line_id,
@@ -259,7 +287,6 @@ impl StateStack {
             end_rule,
             name_scopes_list,
             content_name_scopes_list,
-            depth: self.depth + 1,
         })
     }
 
@@ -577,6 +604,10 @@ impl Grammar {
         &self.rules[id as usize]
     }
 
+    fn is_while(&self, id: RuleId) -> bool {
+        matches!(self.rule(id).kind, RuleKind::BeginWhile { .. })
+    }
+
     /// Port of `collectPatterns`, guarded against include cycles.
     fn collect_patterns(&self, id: RuleId, out: &mut Vec<RegExpSource>, path: &mut Vec<RuleId>) {
         match &self.rule(id).kind {
@@ -744,7 +775,8 @@ impl Grammar {
                     end_rule: None,
                     name_scopes_list: scopes.clone(),
                     content_name_scopes_list: scopes,
-                    depth: 1,
+                    is_while: self.is_while(self.root_id),
+                    while_parent: None,
                 });
                 (true, state)
             }
@@ -953,6 +985,7 @@ impl Ctx<'_> {
                     .push_attributed(scope_name.as_deref(), self.themes);
                 stack = stack.push(
                     r.rule_id,
+                    self.grammar.is_while(r.rule_id),
                     line_pos as i64,
                     anchor_position,
                     self.line_id,
@@ -1064,15 +1097,14 @@ impl Ctx<'_> {
     ) -> (Rc<StateStack>, usize, i64, bool) {
         let mut anchor_position: i64 = if stack.begin_rule_captured_eol { 0 } else { -1 };
         let mut while_rules: Vec<Rc<StateStack>> = Vec::new();
-        let mut node = Some(&stack);
+        let mut node = if stack.is_while {
+            Some(&stack)
+        } else {
+            stack.while_parent.as_ref()
+        };
         while let Some(n) = node {
-            if matches!(
-                self.grammar.rule(n.rule_id).kind,
-                RuleKind::BeginWhile { .. }
-            ) {
-                while_rules.push(Rc::clone(n));
-            }
-            node = n.parent.as_ref();
+            while_rules.push(Rc::clone(n));
+            node = n.while_parent.as_ref();
         }
         while let Some(frame) = while_rules.pop() {
             if self.should_stop() {
@@ -1274,6 +1306,7 @@ impl Ctx<'_> {
                     name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
                 let stack_clone = stack.push(
                     retokenize_with,
+                    self.grammar.is_while(retokenize_with),
                     capture.start as i64,
                     -1,
                     self.line_id,
@@ -1306,11 +1339,6 @@ impl Ctx<'_> {
             tokens.produce_from_scopes(&scopes, end);
         }
     }
-}
-
-/// Builds grammars from raw grammars.
-pub(crate) fn build(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Grammar {
-    Grammar::new(root, lookup)
 }
 
 #[cfg(test)]

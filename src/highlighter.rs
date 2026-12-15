@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "bundled-grammars")]
 use crate::bundled::{BundledGrammar, BundledGrammars};
 use crate::error::{Error, Result};
-use crate::grammar::{self, raw::RawGrammar, Grammar, GrammarLookup};
+use crate::grammar::{raw::RawGrammar, Grammar, GrammarLookup};
 use crate::language::Language;
 use crate::options::{HighlightOptions, MergeWhitespaces};
 use crate::theme::Theme;
@@ -218,12 +218,12 @@ impl Highlighter {
                     Some(language) => language,
                     None => bundle.language(root)?,
                 };
-                let grammar = grammar::build(language.grammar.clone(), &lookup);
+                let grammar = Grammar::new(language.grammar.clone(), &lookup);
                 return lookup.error.into_inner().map_or(Ok(grammar), Err);
             }
         }
         if let Some(language) = explicit {
-            return Ok(grammar::build(language.grammar.clone(), self));
+            return Ok(Grammar::new(language.grammar.clone(), self));
         }
         Err(Error::UnknownLanguage(requested.to_owned()))
     }
