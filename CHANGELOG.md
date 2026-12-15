@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/oxmark/oxlight/compare/v0.3.1...v0.3.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* handle deeply nested and repetitive input in linear time ([1ee1cd0](https://github.com/oxmark/oxlight/commit/1ee1cd0ecb608396307c9a63cfe0f494e81e1f42))
+* handle deeply nested and repetitive input in linear time ([#48](https://github.com/oxmark/oxlight/issues/48)) ([1ee1cd0](https://github.com/oxmark/oxlight/commit/1ee1cd0ecb608396307c9a63cfe0f494e81e1f42))
+
 ## [0.3.1](https://github.com/oxmark/oxlight/compare/v0.3.0...v0.3.1) (2026-12-14)
 
 
