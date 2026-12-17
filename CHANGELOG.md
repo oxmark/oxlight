@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/oxmark/oxlight/compare/v0.3.2...v0.3.3) (2026-12-17)
+
+
+### Performance Improvements
+
+* **grammar:** memoize scope stack pushes per document ([#50](https://github.com/oxmark/oxlight/issues/50)) ([1da1783](https://github.com/oxmark/oxlight/commit/1da1783fd8ba9000f0fe7e9976c47d62ba478fa2))
+
 ## [0.3.2](https://github.com/oxmark/oxlight/compare/v0.3.1...v0.3.2) (2026-12-15)
 
 
