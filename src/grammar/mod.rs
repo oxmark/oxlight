@@ -39,7 +39,6 @@ const TOKEN_TYPE_NOT_SET: u8 = 8;
 /// binary tokens of `tokenizeLine2`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct TokenAttributes {
-    pub language_id: u32,
     pub token_type: u8,
     pub font_style: u8,
     pub foreground: u32,
@@ -47,17 +46,7 @@ pub(crate) struct TokenAttributes {
 }
 
 impl TokenAttributes {
-    fn set(
-        mut self,
-        language_id: u32,
-        token_type: u8,
-        font_style: i8,
-        foreground: u32,
-        background: u32,
-    ) -> Self {
-        if language_id != 0 {
-            self.language_id = language_id;
-        }
+    fn set(mut self, token_type: u8, font_style: i8, foreground: u32, background: u32) -> Self {
         if token_type != TOKEN_TYPE_NOT_SET {
             self.token_type = token_type;
         }
@@ -78,7 +67,7 @@ impl TokenAttributes {
             Some(s) => (s.font_style, s.foreground_id, s.background_id),
             None => (FONT_STYLE_NOT_SET, 0, 0),
         };
-        self.set(0, token_type, font_style, fg, bg)
+        self.set(token_type, font_style, fg, bg)
     }
 }
 
@@ -756,7 +745,6 @@ impl Grammar {
                     .map(|theme| {
                         let defaults = theme.defaults();
                         TokenAttributes::default().set(
-                            1,
                             TOKEN_TYPE_NOT_SET,
                             defaults.font_style,
                             defaults.foreground_id,
@@ -1042,6 +1030,11 @@ impl Ctx<'_> {
                         begin_captures,
                         end,
                         ..
+                    }
+                    | RuleKind::BeginWhile {
+                        begin_captures,
+                        while_: end,
+                        ..
                     } => {
                         self.handle_captures(
                             line,
@@ -1063,35 +1056,6 @@ impl Ctx<'_> {
                         }
                         if !has_advanced && before_push.has_same_rule_as(&stack, self.line_id) {
                             // Grammar pushed the same rule without advancing.
-                            stack = stack.pop().unwrap_or(stack);
-                            tokens.produce(&stack, line_length);
-                            return stack;
-                        }
-                    }
-                    RuleKind::BeginWhile {
-                        begin_captures,
-                        while_,
-                        ..
-                    } => {
-                        self.handle_captures(
-                            line,
-                            is_first_line,
-                            &stack,
-                            tokens,
-                            begin_captures,
-                            &captures,
-                        );
-                        tokens.produce(&stack, c0.end);
-                        anchor_position = c0.end as i64;
-                        let content_name = rule.get_content_name(line, &captures);
-                        let content_list =
-                            self.push_scopes(&name_scopes_list, content_name.as_deref());
-                        stack = stack.with_content_name_scopes_list(content_list);
-                        if while_.has_back_references {
-                            stack = stack
-                                .with_end_rule(while_.resolve_back_references(line, &captures));
-                        }
-                        if !has_advanced && before_push.has_same_rule_as(&stack, self.line_id) {
                             stack = stack.pop().unwrap_or(stack);
                             tokens.produce(&stack, line_length);
                             return stack;

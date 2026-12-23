@@ -18,6 +18,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use crate::error::{Error, Result};
+use crate::grammar::is_js_whitespace;
 use crate::highlighter::Highlighter;
 use crate::html::{escape_attribute, escape_text};
 use crate::onig::{Regex, OPTION_IGNORECASE, OPTION_NONE};
@@ -125,7 +126,7 @@ fn split_js_whitespace(text: &str) -> Vec<&str> {
     let mut start = 0;
     let mut in_space = false;
     for (i, c) in text.char_indices() {
-        if is_js_space(c) {
+        if is_js_whitespace(c) {
             if !in_space {
                 parts.push(&text[start..i]);
                 in_space = true;
@@ -150,46 +151,16 @@ fn remove_style(attrs: &mut Vec<Attr>) {
     attrs.retain(|a| !matches!(a, Attr::Style(_)));
 }
 
-/// JavaScript's `\s` (and so what `trim` removes).
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
 fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_space)
+    s.trim_matches(is_js_whitespace)
 }
 
 fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// The byte index of the UTF-16 index `index` in `s`, clamped to its length.
-/// An index inside a surrogate pair goes to the start of the character.
-fn byte_index(s: &str, index: usize) -> usize {
-    let mut units = 0;
-    for (i, c) in s.char_indices() {
-        if units >= index {
-            return i;
-        }
-        units += c.len_utf16();
-        if units > index {
-            return i;
-        }
-    }
-    s.len()
-}
-
-/// [`byte_index`] of each of the sorted `indices`, in place, in one pass.
+/// Turns the sorted UTF-16 `indices` in `s` into byte indices, clamped to its
+/// length. An index inside a surrogate pair goes to the start of the character.
 fn byte_indices(s: &str, indices: &mut [usize]) {
     let mut chars = s.char_indices().peekable();
     let mut units = 0;
@@ -207,9 +178,9 @@ fn byte_indices(s: &str, indices: &mut [usize]) {
 
 /// `s.slice(start, end)` in UTF-16 units.
 fn slice16(s: &str, start: usize, end: usize) -> &str {
-    let start = byte_index(s, start);
-    let end = byte_index(s, end).max(start);
-    &s[start..end]
+    let mut range = [start, end];
+    byte_indices(s, &mut range);
+    &s[range[0]..range[1]]
 }
 
 /// The UTF-16 indices of `needle` in `s`, like successive `s.indexOf(needle,
@@ -333,9 +304,9 @@ static_regex!(
 /// `matchToken`: the prefix (with the leading spaces), body and suffix of a
 /// comment token.
 fn match_token(text: &str, is_last: bool) -> Option<([String; 2], Option<String>)> {
-    let trimmed_start = text.trim_start_matches(is_js_space);
+    let trimmed_start = text.trim_start_matches(is_js_whitespace);
     let space_front = text.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end_matches(is_js_space);
+    let trimmed = trimmed_start.trim_end_matches(is_js_whitespace);
     // `" ".repeat(n)` counts UTF-16 units; JavaScript spaces are all in the BMP.
     let front = " ".repeat(text[..space_front].chars().count());
     let end = " ".repeat(trimmed_start[trimmed.len()..].chars().count());
@@ -374,10 +345,10 @@ fn split_comment(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     while i < text.len() {
         let c = text[i..].chars().next().unwrap();
-        if is_js_space(c) {
+        if is_js_whitespace(c) {
             let run_end = text[i..]
                 .char_indices()
-                .find(|&(_, c)| !is_js_space(c))
+                .find(|&(_, c)| !is_js_whitespace(c))
                 .map_or(text.len(), |(j, _)| i + j);
             if bytes[run_end..].starts_with(b"//") {
                 pieces.push(&text[start..i]);
@@ -665,7 +636,7 @@ impl<'t> Tree<'t> {
             // `v3ClearEndCommentPrefix`.
             if let Some((start, _)) = re_v3_end_prefix().find(&body) {
                 body.truncate(start);
-                let trimmed = body.trim_end_matches(is_js_space).len();
+                let trimmed = body.trim_end_matches(is_js_whitespace).len();
                 body.truncate(trimmed);
             }
             let is_empty = js_trim(&body).is_empty();

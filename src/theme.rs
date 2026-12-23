@@ -108,53 +108,31 @@ impl Theme {
             Some(v @ Value::Array(_)) => Some(v),
             _ => obj.get("tokenColors"),
         };
-        let settings = match settings_value {
+        let mut settings = match settings_value {
             Some(Value::Array(items)) => items.iter().filter_map(parse_setting).collect(),
             _ => Vec::new(),
         };
-        let colors = string_map(obj.get("colors"));
-        let color_replacements = string_map(obj.get("colorReplacements"));
+        let mut colors = string_map(obj.get("colors"));
+        let mut color_replacements = string_map(obj.get("colorReplacements"));
         let kind = obj
             .get("type")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .unwrap_or("dark")
             .to_string();
-        Ok(Self::normalize(RawThemeParts {
-            name,
-            display_name: obj
-                .get("displayName")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            kind,
-            fg: obj
-                .get("fg")
+        let display_name = obj
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let color = |key: &str| {
+            obj.get(key)
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            bg: obj
-                .get("bg")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            settings,
-            colors,
-            color_replacements,
-        }))
-    }
+                .map(str::to_string)
+        };
+        let (mut fg, mut bg) = (color("fg"), color("bg"));
 
-    /// Port of Shiki's `normalizeTheme`.
-    fn normalize(raw: RawThemeParts) -> Self {
-        let RawThemeParts {
-            name,
-            display_name,
-            kind,
-            mut fg,
-            mut bg,
-            mut settings,
-            mut colors,
-            mut color_replacements,
-        } = raw;
+        // Port of Shiki's `normalizeTheme`.
         if fg.is_none() || bg.is_none() {
             let global = settings
                 .iter()
@@ -279,7 +257,7 @@ impl Theme {
         }
 
         let textmate = TextMateTheme::new(&settings, placeholders);
-        Self {
+        Ok(Self {
             name,
             display_name,
             kind,
@@ -289,7 +267,7 @@ impl Theme {
             colors,
             color_replacements,
             textmate,
-        }
+        })
     }
 
     pub(crate) fn token_color<'a>(
@@ -325,17 +303,6 @@ impl Theme {
             .map(String::as_str)
             .unwrap_or(color)
     }
-}
-
-struct RawThemeParts {
-    name: String,
-    display_name: Option<String>,
-    kind: String,
-    fg: Option<String>,
-    bg: Option<String>,
-    settings: Vec<ThemeSetting>,
-    colors: HashMap<String, String>,
-    color_replacements: HashMap<String, String>,
 }
 
 fn invalid(message: &str) -> Error {
@@ -640,11 +607,15 @@ struct ParsedRule {
 impl TextMateTheme {
     fn new(settings: &[ThemeSetting], placeholders: HashMap<String, String>) -> Self {
         let mut rules = parse_theme(settings);
+        // No parent scopes first, then the shorter lists.
+        fn by_length(rule: &ParsedRule) -> Option<(usize, &[String])> {
+            rule.parent_scopes.as_deref().map(|p| (p.len(), p))
+        }
         rules.sort_by(|a, b| {
             a.scope
                 .cmp(&b.scope)
-                .then_with(|| str_arr_cmp(a.parent_scopes.as_deref(), b.parent_scopes.as_deref()))
-                .then_with(|| a.index.cmp(&b.index))
+                .then_with(|| by_length(a).cmp(&by_length(b)))
+                .then(a.index.cmp(&b.index))
         });
         let mut default_font_style = font_style::NONE as i8;
         let mut default_foreground = "#000000".to_string();
@@ -765,28 +736,6 @@ fn matches_scope(scope_name: &str, pattern: &str) -> bool {
     pattern == scope_name
         || (scope_name.starts_with(pattern)
             && scope_name.as_bytes().get(pattern.len()) == Some(&b'.'))
-}
-
-fn str_arr_cmp(a: Option<&[String]>, b: Option<&[String]>) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Less,
-        (Some(_), None) => Ordering::Greater,
-        (Some(a), Some(b)) => {
-            if a.len() == b.len() {
-                for (x, y) in a.iter().zip(b) {
-                    let r = x.cmp(y);
-                    if r != Ordering::Equal {
-                        return r;
-                    }
-                }
-                Ordering::Equal
-            } else {
-                a.len().cmp(&b.len())
-            }
-        }
-    }
 }
 
 fn is_valid_hex_color(hex: &str) -> bool {

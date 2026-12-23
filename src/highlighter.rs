@@ -158,20 +158,15 @@ impl Highlighter {
 
     /// Port of Shiki's `resolveLangAlias`, with cycle protection.
     pub(crate) fn resolve_alias<'a>(&'a self, name: &'a str) -> &'a str {
-        let Some(mut resolved) = self.aliases.get(name).map(String::as_str) else {
-            return name;
-        };
-        let Some(mut next) = self.aliases.get(resolved).map(String::as_str) else {
-            return resolved;
-        };
-        let mut seen = vec![name, resolved];
-        while !seen.contains(&next) {
-            resolved = next;
+        let mut seen = Vec::new();
+        let mut resolved = name;
+        while let Some(next) = self
+            .aliases
+            .get(resolved)
+            .filter(|n| !seen.contains(&n.as_str()))
+        {
             seen.push(resolved);
-            let Some(target) = self.aliases.get(resolved) else {
-                break;
-            };
-            next = target;
+            resolved = next;
         }
         resolved
     }
