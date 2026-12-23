@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "bundled-grammars")]
 use crate::bundled::{BundledGrammar, BundledGrammars};
 use crate::error::{Error, Result};
-use crate::grammar::{self, raw::RawGrammar, Grammar, GrammarLookup};
+use crate::grammar::{raw::RawGrammar, Grammar, GrammarLookup};
 use crate::language::Language;
 use crate::options::{HighlightOptions, MergeWhitespaces};
 use crate::theme::Theme;
@@ -218,12 +218,12 @@ impl Highlighter {
                     Some(language) => language,
                     None => bundle.language(root)?,
                 };
-                let grammar = grammar::build(language.grammar.clone(), &lookup);
+                let grammar = Grammar::new(language.grammar.clone(), &lookup);
                 return lookup.error.into_inner().map_or(Ok(grammar), Err);
             }
         }
         if let Some(language) = explicit {
-            return Ok(grammar::build(language.grammar.clone(), self));
+            return Ok(Grammar::new(language.grammar.clone(), self));
         }
         Err(Error::UnknownLanguage(requested.to_owned()))
     }
@@ -336,10 +336,9 @@ impl GrammarLookup for BundleLookup<'_> {
         if let Some(grammar) = self.highlighter.lookup(scope) {
             return Some(grammar);
         }
-        let dependency = self
-            .bundle
-            .dependencies(self.root)
-            .find(|g| g.scope == scope)?;
+        // Not only the dependencies: the languages that Shiki embeds lazily, such as
+        // those of Markdown's fences, are in the bundle too.
+        let dependency = self.bundle.by_scope(scope)?;
         match self.bundle.language(dependency) {
             Ok(language) => Some(language.grammar.clone()),
             Err(error) => {

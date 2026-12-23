@@ -29,6 +29,7 @@ pub(crate) struct BundledGrammar {
 pub(crate) struct BundledGrammars {
     grammars: Vec<BundledGrammar>,
     names: HashMap<String, usize>,
+    scopes: HashMap<String, usize>,
     data: &'static [u8],
 }
 
@@ -76,15 +77,25 @@ impl BundledGrammars {
                 )));
             }
         }
+        let scopes = grammars
+            .iter()
+            .enumerate()
+            .map(|(id, grammar)| (grammar.scope.clone(), id))
+            .collect();
         Ok(Self {
             grammars,
             names: name_map,
+            scopes,
             data,
         })
     }
 
     pub fn grammar(&self, name: &str) -> Option<&BundledGrammar> {
         self.names.get(name).map(|&id| &self.grammars[id])
+    }
+
+    pub fn by_scope(&self, scope: &str) -> Option<&BundledGrammar> {
+        self.scopes.get(scope).map(|&id| &self.grammars[id])
     }
 
     pub fn dependencies<'a>(

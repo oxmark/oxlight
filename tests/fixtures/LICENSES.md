@@ -1,7 +1,7 @@
 # Fixture licenses
 
 The grammars and themes in this folder are test fixtures, copied from the
-[Shiki](https://shiki.style) bundles (`@shikijs/langs` and `@shikijs/themes` 4.6.0),
+[Shiki](https://shiki.style) bundles (`@shikijs/langs` 4.8.2 and `@shikijs/themes` 4.6.1),
 which redistribute them from [tm-grammars](https://github.com/shikijs/textmate-grammars-themes).
 Each one keeps its original license, listed below.
 
@@ -9,16 +9,26 @@ Each one keeps its original license, listed below.
 | --- | --- | --- | --- |
 | grammar | css | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/css/syntaxes/css.tmLanguage.json |
 | grammar | html | MIT | https://github.com/microsoft/vscode/blob/45324363153075dab0482312ae24d8c068d81e4f/extensions/html/syntaxes/html.tmLanguage.json |
-| grammar | java | MIT | https://github.com/microsoft/vscode/blob/3c86ede5f554f6e196c832394e126b291a1de606/extensions/java/syntaxes/java.tmLanguage.json |
+| grammar | html-derivative | MIT | https://github.com/microsoft/vscode/blob/4064f172528461afc6944383d07521f6a30da89c/extensions/html/syntaxes/html-derivative.tmLanguage.json |
+| grammar | java | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/java/syntaxes/java.tmLanguage.json |
 | grammar | javascript | MIT | https://github.com/microsoft/vscode/blob/210541906e5a96ab39f9c753f921b1bd35f4138b/extensions/javascript/syntaxes/JavaScript.tmLanguage.json |
 | grammar | json | MIT | https://github.com/microsoft/vscode/blob/d6af4893ed9a3545163a4cb748fa5548bd1e51a5/extensions/json/syntaxes/JSON.tmLanguage.json |
 | grammar | markdown | MIT | https://github.com/microsoft/vscode/blob/6d8ab9737d58fc5eaf07e2ae6553b38183a5de47/extensions/markdown-basics/syntaxes/markdown.tmLanguage.json |
-| grammar | php | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/php/syntaxes/php.tmLanguage.json |
+| grammar | markdown-vue | MIT | https://github.com/vuejs/language-tools/blob/784dd56026e07f1dadb9ef2498418eccbb3dee29/extensions/vscode/syntaxes/markdown-vue.json |
+| grammar | php | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/php/syntaxes/php.tmLanguage.json |
+| grammar | pug | MIT | https://github.com/microsoft/vscode/blob/6ac83c7c7dda9f27ca1fe9d98675253e010b75d1/extensions/pug/syntaxes/pug.tmLanguage.json |
 | grammar | python | MIT | https://github.com/microsoft/vscode/blob/cf4c9e469d521fa5f33353737e8157eb0789ad02/extensions/python/syntaxes/MagicPython.tmLanguage.json |
-| grammar | rust | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/rust/syntaxes/rust.tmLanguage.json |
+| grammar | rust | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/rust/syntaxes/rust.tmLanguage.json |
 | grammar | shellscript | MIT | https://github.com/microsoft/vscode/blob/9473445f7d3dcb5c579f42ece8b6c18c43c63ed3/extensions/shellscript/syntaxes/shell-unix-bash.tmLanguage.json |
 | grammar | sql | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/sql/syntaxes/sql.tmLanguage.json |
 | grammar | typescript | MIT | https://github.com/microsoft/vscode/blob/210541906e5a96ab39f9c753f921b1bd35f4138b/extensions/typescript-basics/syntaxes/TypeScript.tmLanguage.json |
+| grammar | vue | MIT | https://github.com/vuejs/language-tools/blob/7142e05a3948d15a966e2782f40df9179cddbc19/extensions/vscode/syntaxes/vue.tmLanguage.json |
+| grammar | vue-directives | MIT | https://github.com/vuejs/language-tools/blob/537381dbb704061de828e2f824974c36a9b14c08/extensions/vscode/syntaxes/vue.directives.tmLanguage.json |
+| grammar | vue-interpolations | MIT | https://github.com/vuejs/language-tools/blob/537381dbb704061de828e2f824974c36a9b14c08/extensions/vscode/syntaxes/vue.interpolations.tmLanguage.json |
+| grammar | vue-pug-raw-text | MIT | https://github.com/vuejs/language-tools/blob/edbec721958300568263b87f8a19def21937c4e9/extensions/vscode/syntaxes/vue-pug-raw-text.json |
+| grammar | vue-sfc-style-variable-injection | MIT | https://github.com/vuejs/language-tools/blob/e85556a2e4bf0d6c981bdbd95c8a0b1e85e7ae8a/extensions/vscode/syntaxes/vue-sfc-style-variable-injection.json |
+| grammar | vue-v-pre-html | MIT | https://github.com/vuejs/language-tools/blob/537381dbb704061de828e2f824974c36a9b14c08/extensions/vscode/syntaxes/vue.v-pre.html.tmLanguage.json |
+| grammar | vue-v-pre-pug | MIT | https://github.com/vuejs/language-tools/blob/537381dbb704061de828e2f824974c36a9b14c08/extensions/vscode/syntaxes/vue.v-pre.pug.tmLanguage.json |
 | grammar | xml | MIT | https://github.com/microsoft/vscode/blob/10a1d2a50a2882f5ae85bdb51eb04d3064fb9de9/extensions/xml/syntaxes/xml.tmLanguage.json |
 | theme | catppuccin-mocha | MIT | https://github.com/catppuccin/vscode/blob/befc9e6fc41980f4241408f7049755d47c06ff45/packages/catppuccin-vsc/package.json |
 | theme | dracula | MIT | https://github.com/dracula/visual-studio-code/blob/61743d6ea21cde34d9ad1009ec784ffe6f5e457c/src/dracula.yml |

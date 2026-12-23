@@ -12,12 +12,14 @@ static BUNDLE: LazyLock<Vec<u8>> = LazyLock::new(|| {
         json!({"name": "bridge", "scope": "source.bridge", "dependencies": []}),
         json!({"name": "leaf", "scope": "source.leaf", "dependencies": []}),
         json!({"name": "cold", "scope": "source.cold", "dependencies": [3]}),
+        json!({"name": "document", "scope": "text.document", "dependencies": [4]}),
     ];
     let bodies = [
         r#"{"name":"root","scopeName":"source.root","aliases":["alias"],"patterns":[{"include":"source.bridge"}]}"#,
         r#"{"name":"bridge","scopeName":"source.bridge","patterns":[{"include":"source.leaf"}]}"#,
         r#"{"name":"leaf","scopeName":"source.leaf","patterns":[{"match":"x","name":"bundled.leaf"}]}"#,
         "malformed JSON",
+        r#"{"name":"document","scopeName":"text.document","embeddedLangsLazy":["root"],"patterns":[{"include":"source.root"}]}"#,
     ];
     let mut records = Vec::new();
     for (grammar, body) in grammars.iter_mut().zip(bodies) {
@@ -28,7 +30,7 @@ static BUNDLE: LazyLock<Vec<u8>> = LazyLock::new(|| {
     }
     let catalog = serde_json::to_vec(&json!({
         "grammars": grammars,
-        "names": [["alias", 0], ["cold", 3], ["root", 0]],
+        "names": [["alias", 0], ["cold", 3], ["document", 4], ["root", 0]],
     }))
     .unwrap();
     let mut bundle = u32::try_from(catalog.len()).unwrap().to_le_bytes().to_vec();
@@ -93,6 +95,16 @@ fn bundled_grammars_load_on_demand_and_respect_custom_registrations() {
     assert_eq!(h.language("alias").unwrap().scope_name, "source.alias");
     let html = h.code_to_html("x", &options).unwrap();
     assert!(!html.contains("#222222"));
+}
+
+#[test]
+fn lazily_embedded_languages_are_highlighted_without_being_loaded() {
+    let h = highlighter();
+    let html = h
+        .code_to_html("x", &HighlightOptions::new("document", "test"))
+        .unwrap();
+    assert!(html.contains(r#"<span style="color:#111111">x</span>"#));
+    assert_eq!(h.loaded_languages(), ["bridge", "document", "leaf", "root"]);
 }
 
 #[test]

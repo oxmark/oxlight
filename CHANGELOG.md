@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.3](https://github.com/oxmark/oxlight/compare/v0.3.2...v0.3.3) (2026-12-17)
+
+
+### Performance Improvements
+
+* **grammar:** memoize scope stack pushes per document ([#50](https://github.com/oxmark/oxlight/issues/50)) ([1da1783](https://github.com/oxmark/oxlight/commit/1da1783fd8ba9000f0fe7e9976c47d62ba478fa2))
+
+## [0.3.2](https://github.com/oxmark/oxlight/compare/v0.3.1...v0.3.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* handle deeply nested and repetitive input in linear time ([1ee1cd0](https://github.com/oxmark/oxlight/commit/1ee1cd0ecb608396307c9a63cfe0f494e81e1f42))
+* handle deeply nested and repetitive input in linear time ([#48](https://github.com/oxmark/oxlight/issues/48)) ([1ee1cd0](https://github.com/oxmark/oxlight/commit/1ee1cd0ecb608396307c9a63cfe0f494e81e1f42))
+
+## [0.3.1](https://github.com/oxmark/oxlight/compare/v0.3.0...v0.3.1) (2026-12-14)
+
+
+### Miscellaneous Chores
+
+* follow Shiki 4.6.1 ([#46](https://github.com/oxmark/oxlight/issues/46)) ([d944f50](https://github.com/oxmark/oxlight/commit/d944f50831d158829ce6a80130a643a32defe2ee)), closes [#21](https://github.com/oxmark/oxlight/issues/21) [#22](https://github.com/oxmark/oxlight/issues/22)
+
 ## [0.3.0](https://github.com/oxmark/oxlight/compare/v0.2.0...v0.3.0) (2026-12-12)
 
 

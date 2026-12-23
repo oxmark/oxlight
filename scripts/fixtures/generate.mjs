@@ -13,13 +13,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHighlighterCore } from 'shiki/core'
 import { createOnigurumaEngine } from 'shiki/engine/oniguruma'
-import { grammars } from 'tm-grammars'
+import { grammars, injections } from 'tm-grammars'
 import { themes as themeInfos } from 'tm-themes'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const fixtures = join(root, 'tests', 'fixtures')
 
-const LANGS = ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css']
+const LANGS = ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css', 'vue']
 const THEMES = ['github-dark', 'github-light', 'dracula', 'catppuccin-mocha', 'one-dark-pro', 'vitesse-light', 'nord', 'min-light']
 
 const langRegs = new Map()
@@ -60,11 +60,12 @@ for (const file of samples) {
   await writeFile(join(fixtures, 'expected', `${base}.${lang}__dual.html`), dual)
 }
 
+const version = async name => JSON.parse(await readFile(new URL(`node_modules/${name}/package.json`, import.meta.url), 'utf8')).version
 const lines = [
   '# Fixture licenses',
   '',
   'The grammars and themes in this folder are test fixtures, copied from the',
-  `[Shiki](https://shiki.style) bundles (\`@shikijs/langs\` and \`@shikijs/themes\` ${(await import('shiki/package.json', { with: { type: 'json' } })).default.version}),`,
+  `[Shiki](https://shiki.style) bundles (\`@shikijs/langs\` ${await version('@shikijs/langs')} and \`@shikijs/themes\` ${await version('@shikijs/themes')}),`,
   'which redistribute them from [tm-grammars](https://github.com/shikijs/textmate-grammars-themes).',
   'Each one keeps its original license, listed below.',
   '',
@@ -72,7 +73,7 @@ const lines = [
   '| --- | --- | --- | --- |',
 ]
 for (const name of [...langRegs.keys()].sort()) {
-  const info = grammars.find(g => g.name === name)
+  const info = [...grammars, ...injections].find(g => g.name === name)
   lines.push(`| grammar | ${name} | ${info?.license ?? 'unknown'} | ${info?.source ?? ''} |`)
 }
 for (const name of [...themeRegs.keys()].sort()) {

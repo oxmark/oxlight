@@ -588,6 +588,17 @@ pub(crate) struct ScopeStack {
     pub scope_name: String,
 }
 
+/// Frees the list scope by scope: a recursive drop of a deep list would
+/// overflow the thread's stack.
+impl Drop for ScopeStack {
+    fn drop(&mut self) {
+        let mut parent = self.parent.take();
+        while let Some(scope) = parent {
+            parent = Rc::into_inner(scope).and_then(|mut scope| scope.parent.take());
+        }
+    }
+}
+
 impl ScopeStack {
     pub fn push(self: &Rc<Self>, scope_name: &str) -> Rc<Self> {
         Rc::new(Self {

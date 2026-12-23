@@ -862,6 +862,71 @@
   "css": null
  },
  {
+  "name": "word-notation-astral",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-highlight-word"
+  ],
+  "code": "// [!code word:🦀]\nconst c = '🦀 🦀🦀x🦀'",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#9ECBFF\"> '</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\"> </span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\">x</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\">'</span></span></code></pre>",
+  "error": null,
+  "css": null
+ },
+ {
+  "name": "word-notation-overlapping",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-highlight-word"
+  ],
+  "code": "// [!code word:aba]\nconst s = \"ababa aba\" + ababa",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> s</span><span style=\"color:#F97583\"> =</span><span style=\"color:#9ECBFF\"> \"</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">ab</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">a</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">ba</span><span style=\"color:#9ECBFF\"> </span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">aba</span><span style=\"color:#9ECBFF\">\"</span><span style=\"color:#F97583\"> +</span><span style=\"color:#E1E4E8\"> </span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">ab</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">ba</span></span></code></pre>",
+  "error": null,
+  "css": null
+ },
+ {
+  "name": "word-notation-many",
+  "lang": "typescript",
+  "dual": false,
+  "meta": null,
+  "transformers": [
+   "notation-highlight-word"
+  ],
+  "code": "// [!code word:a:3]\na+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+a+a*a+\nconst a = [a, a]\na",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">*</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\">+</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> </span><span style=\"color:#79B8FF\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#E1E4E8\"> [</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\">, </span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\">]</span></span>\n<span class=\"line\"><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span></span></code></pre>",
+  "error": null,
+  "css": null
+ },
+ {
+  "name": "meta-word-astral",
+  "lang": "typescript",
+  "dual": false,
+  "meta": "/🦀/",
+  "transformers": [
+   "meta-word-highlight"
+  ],
+  "code": "const c = '🦀 🦀🦀x🦀'\n// 🦀",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> c</span><span style=\"color:#F97583\"> =</span><span style=\"color:#9ECBFF\"> '</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\"> </span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\">x</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">🦀</span><span style=\"color:#9ECBFF\">'</span></span>\n<span class=\"line\"><span style=\"color:#6A737D\">// </span><span style=\"color:#6A737D\" class=\"highlighted-word\">🦀</span></span></code></pre>",
+  "error": null,
+  "css": null
+ },
+ {
+  "name": "meta-word-many",
+  "lang": "typescript",
+  "dual": false,
+  "meta": "/a/ /bb/",
+  "transformers": [
+   "meta-word-highlight"
+  ],
+  "code": "aaa bb a\nconst a = [a, \"abba\", bbb]\na",
+  "html": "<pre class=\"shiki github-dark\" style=\"background-color:#24292e;color:#e1e4e8\" tabindex=\"0\"><code><span class=\"line\"><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\"> </span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">bb</span><span style=\"color:#E1E4E8\"> </span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span></span>\n<span class=\"line\"><span style=\"color:#F97583\">const</span><span style=\"color:#79B8FF\"> </span><span style=\"color:#79B8FF\" class=\"highlighted-word\">a</span><span style=\"color:#F97583\"> =</span><span style=\"color:#E1E4E8\"> [</span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">a</span><span style=\"color:#E1E4E8\">, </span><span style=\"color:#9ECBFF\">\"</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">a</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">bb</span><span style=\"color:#9ECBFF\" class=\"highlighted-word\">a</span><span style=\"color:#9ECBFF\">\"</span><span style=\"color:#E1E4E8\">, </span><span style=\"color:#E1E4E8\" class=\"highlighted-word\">bb</span><span style=\"color:#E1E4E8\">b]</span></span>\n<span class=\"line highlighted-word\"><span style=\"color:#E1E4E8\">a</span></span></code></pre>",
+  "error": null,
+  "css": null
+ },
+ {
   "name": "meta-word-after-line-removed",
   "lang": "typescript",
   "dual": false,
