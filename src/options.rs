@@ -179,6 +179,11 @@ pub struct HighlightOptions {
     /// between regex searches and cannot interrupt a search already in progress.
     /// `None` disables the limit. The default is 500 ms. It is ignored on
     /// wasm32-unknown-unknown, which has no clock.
+    ///
+    /// Whatever this limit, on lines with many open brackets, operators or
+    /// words, the recursive patterns of a grammar (`\g<name>`, mostly in C#
+    /// and C++) share a limited number of backtracks. Past it, a type name may
+    /// lose its color. Other patterns and lines have no such bound.
     pub tokenize_time_limit: Option<Duration>,
     /// Whitespace merging, see [`MergeWhitespaces`].
     pub merge_whitespaces: MergeWhitespaces,

@@ -7,7 +7,12 @@ Each one keeps its original license, listed below.
 
 | Kind | Name | License | Source |
 | --- | --- | --- | --- |
+| grammar | c | MIT | https://github.com/microsoft/vscode/blob/bd1abe08c38bb5deccf65610f8f3c03d2338d20d/extensions/cpp/syntaxes/c.tmLanguage.json |
+| grammar | cpp | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/cpp/syntaxes/cpp.tmLanguage.json |
+| grammar | cpp-macro | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/cpp/syntaxes/cpp.embedded.macro.tmLanguage.json |
+| grammar | csharp | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/csharp/syntaxes/csharp.tmLanguage.json |
 | grammar | css | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/css/syntaxes/css.tmLanguage.json |
+| grammar | glsl | unknown | https://github.com/polym0rph/GLSL.tmbundle/blob/6998d3bbd204e26746a5ca580cda4c650b9057b1/Syntaxes/GLSL.tmLanguage |
 | grammar | html | MIT | https://github.com/microsoft/vscode/blob/45324363153075dab0482312ae24d8c068d81e4f/extensions/html/syntaxes/html.tmLanguage.json |
 | grammar | html-derivative | MIT | https://github.com/microsoft/vscode/blob/4064f172528461afc6944383d07521f6a30da89c/extensions/html/syntaxes/html-derivative.tmLanguage.json |
 | grammar | java | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/java/syntaxes/java.tmLanguage.json |
@@ -18,6 +23,7 @@ Each one keeps its original license, listed below.
 | grammar | php | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/php/syntaxes/php.tmLanguage.json |
 | grammar | pug | MIT | https://github.com/microsoft/vscode/blob/6ac83c7c7dda9f27ca1fe9d98675253e010b75d1/extensions/pug/syntaxes/pug.tmLanguage.json |
 | grammar | python | MIT | https://github.com/microsoft/vscode/blob/cf4c9e469d521fa5f33353737e8157eb0789ad02/extensions/python/syntaxes/MagicPython.tmLanguage.json |
+| grammar | regexp | MIT | https://github.com/MagicStack/MagicPython/blob/c9b3409deb69acec31bbf7913830e93a046b30cc/grammars/MagicRegExp.tmLanguage |
 | grammar | rust | MIT | https://github.com/microsoft/vscode/blob/7d8f6e4cf1742ed5c7353c4b86cbd17af4917436/extensions/rust/syntaxes/rust.tmLanguage.json |
 | grammar | shellscript | MIT | https://github.com/microsoft/vscode/blob/9473445f7d3dcb5c579f42ece8b6c18c43c63ed3/extensions/shellscript/syntaxes/shell-unix-bash.tmLanguage.json |
 | grammar | sql | MIT | https://github.com/microsoft/vscode/blob/af600487b1e94374d9f48f57cbf2cad24656b07f/extensions/sql/syntaxes/sql.tmLanguage.json |

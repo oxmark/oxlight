@@ -18,7 +18,19 @@ fn fixture(path: &str) -> String {
 
 fn highlighter() -> Highlighter {
     let mut h = Highlighter::new();
-    for lang in ["json", "javascript"] {
+    // C++ embeds the four languages before it.
+    for lang in [
+        "json",
+        "javascript",
+        "markdown",
+        "shellscript",
+        "csharp",
+        "c",
+        "cpp-macro",
+        "glsl",
+        "regexp",
+        "cpp",
+    ] {
         h.load_language_json(&fixture(&format!("langs/{lang}.json")))
             .unwrap();
     }
@@ -26,6 +38,10 @@ fn highlighter() -> Highlighter {
         .unwrap();
     h
 }
+
+/// Without the retry limit, a debug build takes 13 and 59 seconds on the
+/// nested inputs below; with it, less than one.
+const MAX_TIME: Duration = Duration::from_secs(5);
 
 /// The fastest of three runs.
 fn time(run: &dyn Fn()) -> Duration {
@@ -69,6 +85,93 @@ fn deep_nesting_does_not_overflow_the_stack() {
         .join()
         .expect("no stack overflow");
     assert!(html.ends_with("</span></span></code></pre>"));
+}
+
+#[test]
+fn nested_captures_do_not_overflow_the_stack() {
+    // Each `<<<` of Bash tokenizes the rest of the line in a nested call.
+    // The repetition checks that nothing builds up between renders, as it
+    // did in WebAssembly, where an overflow does not end the process.
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let h = highlighter();
+            let mut options = HighlightOptions::new("shellscript", "github-dark");
+            options.tokenize_time_limit = None;
+            let code = "<".repeat(5_000);
+            for _ in 0..8 {
+                let html = h.code_to_html(&code, &options).unwrap();
+                assert_eq!(html.matches("&#x3C;").count(), 5_000);
+            }
+            let html = h.code_to_html("echo hi", &options).unwrap();
+            assert!(html.contains(r#"<span style="color:#79B8FF">echo</span>"#));
+        })
+        .unwrap()
+        .join()
+        .expect("no stack overflow");
+}
+
+/// Asserts that `code` renders without a time limit in a time that only an
+/// exponential search exceeds, and returns the HTML.
+fn assert_fast(lang: &str, code: &str) -> String {
+    let h = highlighter();
+    let mut options = HighlightOptions::new(lang, "github-dark");
+    options.tokenize_time_limit = None;
+    // Compiles the regexes.
+    h.code_to_html("a", &options).unwrap();
+    let start = Instant::now();
+    let html = h.code_to_html(code, &options).unwrap();
+    let elapsed = start.elapsed();
+    assert!(elapsed < MAX_TIME, "{lang}: {elapsed:?} for {code}");
+    html
+}
+
+#[test]
+fn csharp_comparisons_on_one_line_are_fast_and_highlighted() {
+    let comparisons: Vec<_> = (0..20).map(|i| format!("a{i} < b{i}")).collect();
+    let html = assert_fast(
+        "csharp",
+        &format!("if ({}) {{ }}", comparisons.join(" && ")),
+    );
+    // The last comparison is still highlighted.
+    assert!(
+        html.contains(r#"<span style="color:#E1E4E8"> b19) { }</span>"#),
+        "{html}"
+    );
+}
+
+#[test]
+fn csharp_nested_generics_are_fast() {
+    assert_fast("csharp", &"<a ".repeat(120));
+}
+
+#[test]
+fn cpp_nested_brackets_are_fast() {
+    assert_fast("cpp", &"{[(".repeat(50));
+}
+
+#[test]
+fn cpp_words_on_one_line_are_linear() {
+    // Recursive patterns read all the words from each of them.
+    let h = highlighter();
+    let mut options = HighlightOptions::new("cpp", "github-dark");
+    options.tokenize_time_limit = None;
+    assert_linear("enum", 500, |n| {
+        h.code_to_html(&"enum ".repeat(n), &options).unwrap();
+    });
+}
+
+#[test]
+fn markdown_line_with_many_delimiters_is_linear() {
+    // Recursive patterns read the line up to its end from each `**`.
+    let h = highlighter();
+    let mut options = HighlightOptions::new("markdown", "github-dark");
+    options.tokenize_time_limit = None;
+    for part in ["glob/**/x.rs ", "f(**kwargs), "] {
+        assert_linear(part, 300, |n| {
+            h.code_to_html(&part.repeat(n), &options).unwrap();
+        });
+    }
 }
 
 #[test]
