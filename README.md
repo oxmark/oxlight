@@ -80,7 +80,7 @@ In Rust, load all three grammars with `load_language_json` on the same
 ### Embedding Shiki grammars in a binary
 
 Enable Oxlight's `bundled-grammars` Cargo feature. From an Oxlight source checkout,
-generate a pack directly from `tm-grammars` 1.32.22 using Shiki 4.6.1's rules
+generate a pack directly from `tm-grammars` 1.34.1 using Shiki 4.8.2's rules
 for language IDs, aliases and dependencies:
 
 ```sh
@@ -104,13 +104,14 @@ let html = highlighter.code_to_html(
 The constructor reads the catalog. A grammar is decompressed and parsed when
 first looked up or needed by the highlighter, then cached on that highlighter.
 The catalog includes Shiki's language IDs, aliases and required dependencies.
-To activate an optional embedded language, such as a Markdown fenced language,
-look it up with `language` and pass a clone to `load_language`. Explicit
-registrations take priority over bundled ones.
+Embedded languages need no activation: a Markdown fence is highlighted in its
+own language, which Shiki only does once that language is loaded. As in Shiki
+with Vue loaded, Vue directives and `{{ }}` are also highlighted in Markdown
+outside code blocks. Explicit registrations take priority over bundled ones.
 
 The generator reads the package installed by `npm ci` by default. Pass
 `--upstream /path/to/extracted/package` to use an extracted copy of
-`tm-grammars` 1.32.22. The generator always includes the package's `NOTICE` in
+`tm-grammars` 1.34.1. The generator always includes the package's `NOTICE` in
 the `.NOTICE` file next to the pack. The grammars retain their upstream licenses.
 
 ## Options
@@ -207,7 +208,7 @@ assert_eq!(code.lines[0].class, "line diff add");
 ## Compatibility testing
 
 `tests/golden.rs` compares the HTML of oxlight with the HTML of Shiki 4.6
-for 10 samples, 9 languages and 8 themes, plus a light/dark rendering.
+for 11 samples, 10 languages and 8 themes, plus a light/dark rendering.
 `tests/transformers.rs` compares the transformers with
 `@shikijs/transformers` 4.6 on 61 cases. The fixtures are generated from the
 real Shiki:
