@@ -8,18 +8,21 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { deflateSync } from 'node:zlib'
 
-// Shiki 4.6.1's exceptions to tm-grammars' embedded-language metadata.
-// https://github.com/shikijs/shiki/blob/v4.6.1/packages/langs/scripts/langs.ts
+// Shiki 4.8.2's exceptions to tm-grammars' embedded-language metadata.
+// https://github.com/shikijs/shiki/blob/v4.8.2/packages/langs/scripts/langs.ts
 const requiredEmbeds = new Map([
   ['asciidoc', []],
   ['latex', ['tex']],
   ['markdown', []],
-  ['mdx', []],
+  ['mdx', ['tsx']],
   ['wikitext', []],
 ])
 const optionalEmbeds = new Map([
   ['astro', ['sass', 'scss', 'stylus', 'less']],
+  // Breaks the cycle elixir -> elixir-heex -> heex -> elixir.
+  ['elixir', ['elixir-heex']],
   ['haml', ['ruby', 'sass', 'coffee', 'markdown']],
+  ['heex', ['sass', 'scss', 'less', 'stylus']],
   ['pug', ['sass', 'scss', 'stylus', 'coffee']],
   ['svelte', ['coffee', 'stylus', 'sass', 'scss', 'less', 'pug', 'markdown']],
   ['vue', ['markdown', 'pug', 'stylus', 'sass', 'scss', 'less', 'jsx', 'tsx', 'coffee',
