@@ -12,7 +12,7 @@ import { createOnigurumaEngine } from 'shiki/engine/oniguruma'
 const dir = process.argv[2]
 const THEMES = ['github-dark', 'dracula', 'one-dark-pro']
 const langs = new Map()
-for (const name of ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css']) {
+for (const name of ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css', 'vue']) {
   for (const lang of (await import(`@shikijs/langs/${name}`)).default) langs.set(lang.name, lang)
 }
 const themes = await Promise.all(THEMES.map(async t => (await import(`@shikijs/themes/${t}`)).default))

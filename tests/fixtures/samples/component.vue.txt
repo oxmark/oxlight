@@ -1,0 +1,15 @@
+<script setup lang="ts">
+const props = defineProps<{ items: string[] }>()
+</script>
+
+<template>
+  <!-- a comment -->
+  <ul v-if="props.items.length > 0" :class="{ active: open }">
+    <li v-for="(item, i) in props.items" :key="i" @click="open = !open">{{ item.toUpperCase() + 1 }}</li>
+  </ul>
+  <p v-else>{{ $t('empty') }}</p>
+</template>
+
+<style scoped>
+p { color: v-bind('props.color'); }
+</style>

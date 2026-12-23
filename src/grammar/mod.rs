@@ -217,7 +217,28 @@ pub(crate) struct StateStack {
     end_rule: Option<Arc<str>>,
     name_scopes_list: Rc<AttributedScopeStack>,
     content_name_scopes_list: Rc<AttributedScopeStack>,
-    depth: usize,
+    /// Whether this frame's rule is a begin/while rule.
+    is_while: bool,
+    /// The nearest frame below this one whose rule is a begin/while rule:
+    /// each line checks the while conditions without walking the whole stack.
+    while_parent: Option<Rc<StateStack>>,
+}
+
+/// Frees the stack frame by frame: a recursive drop of a deep stack (one
+/// frame per open bracket) would overflow the thread's stack.
+impl Drop for StateStack {
+    fn drop(&mut self) {
+        // The parent chain still holds the frame `while_parent` points to.
+        drop(self.while_parent.take());
+        let mut parent = self.parent.take();
+        while let Some(frame) = parent {
+            let Some(mut frame) = Rc::into_inner(frame) else {
+                break;
+            };
+            drop(frame.while_parent.take());
+            parent = frame.parent.take();
+        }
+    }
 }
 
 impl StateStack {
@@ -241,6 +262,7 @@ impl StateStack {
     fn push(
         self: &Rc<Self>,
         rule_id: RuleId,
+        is_while: bool,
         enter_pos: i64,
         anchor_pos: i64,
         line_id: usize,
@@ -252,6 +274,12 @@ impl StateStack {
         Rc::new(Self {
             parent: Some(self.clone()),
             rule_id,
+            is_while,
+            while_parent: if self.is_while {
+                Some(self.clone())
+            } else {
+                self.while_parent.clone()
+            },
             enter_pos,
             anchor_pos,
             line_id,
@@ -259,7 +287,6 @@ impl StateStack {
             end_rule,
             name_scopes_list,
             content_name_scopes_list,
-            depth: self.depth + 1,
         })
     }
 
@@ -522,7 +549,20 @@ pub(crate) struct LineScratch {
     shared: Vec<SharedToken>,
     caches: RefCell<ScanCaches>,
     prefixes: RefCell<ScanCaches>,
+    pushes: RefCell<PushCache>,
 }
+
+/// Scope stacks already pushed, by parent address: the attributes of a push
+/// depend only on the parent, the scope path and the document's themes. Each
+/// entry keeps its parent alive, so an address is never reused.
+type PushCache = HashMap<
+    usize,
+    Vec<(Box<str>, Rc<AttributedScopeStack>, Rc<AttributedScopeStack>)>,
+    BuildHasherDefault<AddressHasher>,
+>;
+
+/// The most scope paths memoized under one parent.
+const MAX_CACHED_PUSHES: usize = 32;
 
 /// Search caches by scanner address and prefix length.
 type ScanCaches = HashMap<(usize, usize), LineScannerCache, BuildHasherDefault<AddressHasher>>;
@@ -575,6 +615,10 @@ impl Grammar {
 
     fn rule(&self, id: RuleId) -> &Rule {
         &self.rules[id as usize]
+    }
+
+    fn is_while(&self, id: RuleId) -> bool {
+        matches!(self.rule(id).kind, RuleKind::BeginWhile { .. })
     }
 
     /// Port of `collectPatterns`, guarded against include cycles.
@@ -744,7 +788,8 @@ impl Grammar {
                     end_rule: None,
                     name_scopes_list: scopes.clone(),
                     content_name_scopes_list: scopes,
-                    depth: 1,
+                    is_while: self.is_while(self.root_id),
+                    while_parent: None,
                 });
                 (true, state)
             }
@@ -786,6 +831,7 @@ impl Grammar {
             interrupted: Cell::new(false),
             caches: &scratch.caches,
             prefixes: &scratch.prefixes,
+            pushes: &scratch.pushes,
         };
         let state = ctx.tokenize_string(text, is_first_line, 0, state, &mut tokens, true);
         tokens.finish(&state, text.len());
@@ -805,6 +851,7 @@ struct Ctx<'a> {
     interrupted: Cell<bool>,
     caches: &'a RefCell<ScanCaches>,
     prefixes: &'a RefCell<ScanCaches>,
+    pushes: &'a RefCell<PushCache>,
 }
 
 const MAX_LINE_SCANNER_CACHES: usize = 64;
@@ -822,6 +869,30 @@ impl Drop for LineScannerCache {
 }
 
 impl Ctx<'_> {
+    /// [`AttributedScopeStack::push_attributed`], memoized for the document.
+    fn push_scopes(
+        &self,
+        base: &Rc<AttributedScopeStack>,
+        scope_path: Option<&str>,
+    ) -> Rc<AttributedScopeStack> {
+        let Some(path) = scope_path else {
+            return base.clone();
+        };
+        let key = Rc::as_ptr(base) as usize;
+        let mut pushes = self.pushes.borrow_mut();
+        let children = pushes.entry(key).or_default();
+        if let Some((_, _, child)) = children.iter().find(|(p, _, _)| &**p == path) {
+            return child.clone();
+        }
+        let child = base.push_attributed(Some(path), self.themes);
+        // Scope names can come from captures, so a parent may see many: keep
+        // the lookup short rather than complete.
+        if children.len() < MAX_CACHED_PUSHES {
+            children.push((path.into(), base.clone(), child.clone()));
+        }
+        child
+    }
+
     fn should_stop(&self) -> bool {
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
             self.interrupted.set(true);
@@ -948,11 +1019,11 @@ impl Ctx<'_> {
                 tokens.produce(&stack, c0.start);
                 let before_push = stack.clone();
                 let scope_name = rule.get_name(Some(line), Some(&captures));
-                let name_scopes_list = stack
-                    .content_name_scopes_list
-                    .push_attributed(scope_name.as_deref(), self.themes);
+                let name_scopes_list =
+                    self.push_scopes(&stack.content_name_scopes_list, scope_name.as_deref());
                 stack = stack.push(
                     r.rule_id,
+                    self.grammar.is_while(r.rule_id),
                     line_pos as i64,
                     anchor_position,
                     self.line_id,
@@ -979,7 +1050,7 @@ impl Ctx<'_> {
                         anchor_position = c0.end as i64;
                         let content_name = rule.get_content_name(line, &captures);
                         let content_list =
-                            name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
+                            self.push_scopes(&name_scopes_list, content_name.as_deref());
                         stack = stack.with_content_name_scopes_list(content_list);
                         if end.has_back_references {
                             stack =
@@ -1009,7 +1080,7 @@ impl Ctx<'_> {
                         anchor_position = c0.end as i64;
                         let content_name = rule.get_content_name(line, &captures);
                         let content_list =
-                            name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
+                            self.push_scopes(&name_scopes_list, content_name.as_deref());
                         stack = stack.with_content_name_scopes_list(content_list);
                         if while_.has_back_references {
                             stack = stack
@@ -1064,15 +1135,14 @@ impl Ctx<'_> {
     ) -> (Rc<StateStack>, usize, i64, bool) {
         let mut anchor_position: i64 = if stack.begin_rule_captured_eol { 0 } else { -1 };
         let mut while_rules: Vec<Rc<StateStack>> = Vec::new();
-        let mut node = Some(&stack);
+        let mut node = if stack.is_while {
+            Some(&stack)
+        } else {
+            stack.while_parent.as_ref()
+        };
         while let Some(n) = node {
-            if matches!(
-                self.grammar.rule(n.rule_id).kind,
-                RuleKind::BeginWhile { .. }
-            ) {
-                while_rules.push(Rc::clone(n));
-            }
-            node = n.parent.as_ref();
+            while_rules.push(Rc::clone(n));
+            node = n.while_parent.as_ref();
         }
         while let Some(frame) = while_rules.pop() {
             if self.should_stop() {
@@ -1266,14 +1336,13 @@ impl Ctx<'_> {
             };
             if retokenize_with != 0 {
                 let scope_name = capture_rule.get_name(Some(line), Some(capture_indices));
-                let name_scopes_list = stack
-                    .content_name_scopes_list
-                    .push_attributed(scope_name.as_deref(), self.themes);
+                let name_scopes_list =
+                    self.push_scopes(&stack.content_name_scopes_list, scope_name.as_deref());
                 let content_name = capture_rule.get_content_name(line, capture_indices);
-                let content_list =
-                    name_scopes_list.push_attributed(content_name.as_deref(), self.themes);
+                let content_list = self.push_scopes(&name_scopes_list, content_name.as_deref());
                 let stack_clone = stack.push(
                     retokenize_with,
+                    self.grammar.is_while(retokenize_with),
                     capture.start as i64,
                     -1,
                     self.line_id,
@@ -1298,7 +1367,7 @@ impl Ctx<'_> {
                     Some((scopes, _)) => scopes.clone(),
                     None => stack.content_name_scopes_list.clone(),
                 };
-                let scopes = base.push_attributed(Some(&name), self.themes);
+                let scopes = self.push_scopes(&base, Some(&name));
                 local_stack.push((scopes, capture.end));
             }
         }
@@ -1306,11 +1375,6 @@ impl Ctx<'_> {
             tokens.produce_from_scopes(&scopes, end);
         }
     }
-}
-
-/// Builds grammars from raw grammars.
-pub(crate) fn build(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Grammar {
-    Grammar::new(root, lookup)
 }
 
 #[cfg(test)]
