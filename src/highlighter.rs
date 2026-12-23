@@ -336,10 +336,9 @@ impl GrammarLookup for BundleLookup<'_> {
         if let Some(grammar) = self.highlighter.lookup(scope) {
             return Some(grammar);
         }
-        let dependency = self
-            .bundle
-            .dependencies(self.root)
-            .find(|g| g.scope == scope)?;
+        // Not only the dependencies: the languages that Shiki embeds lazily, such as
+        // those of Markdown's fences, are in the bundle too.
+        let dependency = self.bundle.by_scope(scope)?;
         match self.bundle.language(dependency) {
             Ok(language) => Some(language.grammar.clone()),
             Err(error) => {

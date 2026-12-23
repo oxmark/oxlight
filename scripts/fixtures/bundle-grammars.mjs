@@ -13,7 +13,9 @@ import { deflateSync } from 'node:zlib'
 const requiredEmbeds = new Map([
   ['asciidoc', []],
   ['latex', ['tex']],
-  ['markdown', []],
+  // Not in Shiki's list: these two add their fences to Markdown by injection, which
+  // Shiki applies once they are loaded.
+  ['markdown', ['nix', 'vue']],
   ['mdx', ['tsx']],
   ['wikitext', []],
 ])

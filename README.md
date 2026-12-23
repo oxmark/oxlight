@@ -104,9 +104,10 @@ let html = highlighter.code_to_html(
 The constructor reads the catalog. A grammar is decompressed and parsed when
 first looked up or needed by the highlighter, then cached on that highlighter.
 The catalog includes Shiki's language IDs, aliases and required dependencies.
-To activate an optional embedded language, such as a Markdown fenced language,
-look it up with `language` and pass a clone to `load_language`. Explicit
-registrations take priority over bundled ones.
+Embedded languages need no activation: a Markdown fence is highlighted in its
+own language, which Shiki only does once that language is loaded. As in Shiki
+with Vue loaded, Vue directives and `{{ }}` are also highlighted in Markdown
+outside code blocks. Explicit registrations take priority over bundled ones.
 
 The generator reads the package installed by `npm ci` by default. Pass
 `--upstream /path/to/extracted/package` to use an extracted copy of
