@@ -23,7 +23,7 @@ use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
 use std::cell::{Cell, RefCell};
 
-use crate::regex::{next_text_id, CaptureIndex, PatternCache, ScanCache, Scanner};
+use crate::regex::{CaptureIndex, LineInfo, PatternCache, ScanCache, Scanner};
 use crate::theme::{ScopeStack, StyleAttributes, TextMateTheme, FONT_STYLE_NOT_SET};
 
 // ---------------------------------------------------------------------------
@@ -822,13 +822,13 @@ impl Grammar {
             grammar: self,
             themes,
             line_id: scratch.line_id,
-            text_id: next_text_id(),
+            line: LineInfo::new(text),
             line_length: text.len(),
-            chars: crate::prefilter::CharMask::of(text),
             deadline: time_limit
                 .filter(|_| HAS_CLOCK)
                 .and_then(|d| Instant::now().checked_add(d)),
             interrupted: Cell::new(false),
+            capture_depth: Cell::new(0),
             caches: &scratch.caches,
             prefixes: &scratch.prefixes,
             pushes: &scratch.pushes,
@@ -843,18 +843,24 @@ struct Ctx<'a> {
     grammar: &'a Grammar,
     themes: &'a [&'a TextMateTheme],
     line_id: usize,
-    /// Identifies the text of the line for the scanners' search caches.
-    text_id: u64,
+    line: LineInfo,
     line_length: usize,
-    chars: crate::prefilter::CharMask,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
+    /// How many captures being tokenized again are nested.
+    capture_depth: Cell<usize>,
     caches: &'a RefCell<ScanCaches>,
     prefixes: &'a RefCell<ScanCaches>,
     pushes: &'a RefCell<PushCache>,
 }
 
 const MAX_LINE_SCANNER_CACHES: usize = 64;
+
+/// The most nested captures tokenized with their own patterns; deeper ones
+/// only get the scopes of their rule. Each level is a recursive call, and
+/// Bash's `<<<` nests one per operator, so a long enough line would overflow
+/// the stack (vscode-textmate throws there).
+const MAX_CAPTURE_DEPTH: usize = 100;
 
 struct LineScannerCache {
     // Keep the scanner alive so eviction cannot recycle its cache key.
@@ -925,9 +931,8 @@ impl Ctx<'_> {
         match scanner.scanner.find_next_match_cached(
             text,
             start,
-            self.chars,
+            &self.line,
             &mut cache.searches,
-            self.text_id,
             self.deadline,
         ) {
             Ok(result) => result,
@@ -1340,6 +1345,11 @@ impl Ctx<'_> {
                     self.push_scopes(&stack.content_name_scopes_list, scope_name.as_deref());
                 let content_name = capture_rule.get_content_name(line, capture_indices);
                 let content_list = self.push_scopes(&name_scopes_list, content_name.as_deref());
+                let depth = self.capture_depth.get();
+                if depth == MAX_CAPTURE_DEPTH {
+                    tokens.produce_from_scopes(&content_list, capture.end);
+                    continue;
+                }
                 let stack_clone = stack.push(
                     retokenize_with,
                     self.grammar.is_while(retokenize_with),
@@ -1352,6 +1362,7 @@ impl Ctx<'_> {
                     content_list,
                 );
                 let sub = &line[..capture.end];
+                self.capture_depth.set(depth + 1);
                 self.tokenize_string(
                     sub,
                     is_first_line && capture.start == 0,
@@ -1360,6 +1371,7 @@ impl Ctx<'_> {
                     tokens,
                     false,
                 );
+                self.capture_depth.set(depth);
                 continue;
             }
             if let Some(name) = capture_rule.get_name(Some(line), Some(capture_indices)) {

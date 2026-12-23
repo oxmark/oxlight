@@ -6,10 +6,13 @@
 //! ferroni's [`ferroni::Scanner`] searches the whole list at once, behind a
 //! DFA pre-filter, and reuses its results along a line like vscode-oniguruma.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use ferroni::{ScannerConfig, ScannerFindOptions, ScannerPatternCache};
+use ferroni::oniguruma::{OnigOptionType, ONIG_MISMATCH};
+use ferroni::regexec::{onig_match_with_param, onig_new_match_param};
+use ferroni::{RegexError, ScannerConfig, ScannerFindOptions, ScannerPatternCache, SearchOptions};
 
 use crate::prefilter::{CharMask, Prefilter};
 
@@ -25,7 +28,7 @@ pub(crate) struct CaptureIndex {
 }
 
 /// A successful scan: the index of the matching pattern and its captures.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ScanMatch {
     pub index: usize,
     pub captures: Vec<CaptureIndex>,
@@ -36,7 +39,211 @@ pub(crate) struct ScanMatch {
 pub(crate) struct ScanInterrupted;
 
 /// Compiled patterns shared by the scanners of one grammar.
-pub(crate) type PatternCache = Arc<Mutex<ScannerPatternCache>>;
+pub(crate) type PatternCache = Arc<Mutex<CompiledPatterns>>;
+
+#[derive(Default)]
+pub(crate) struct CompiledPatterns {
+    scanner: ScannerPatternCache,
+    /// The recursive patterns (see [`is_recursive`]), or `None` if invalid.
+    recursive: HashMap<Box<str>, Option<ferroni::Regex>>,
+}
+
+impl CompiledPatterns {
+    pub fn clear(&mut self) {
+        self.scanner.clear();
+        self.recursive.clear();
+    }
+
+    fn recursive(&mut self, pattern: &str) -> Option<ferroni::Regex> {
+        if let Some(regex) = self.recursive.get(pattern) {
+            return regex.clone();
+        }
+        let regex = ferroni::Regex::builder(pattern)
+            .option(OnigOptionType::CAPTURE_GROUP)
+            .build()
+            .ok();
+        self.recursive.insert(pattern.into(), regex.clone());
+        regex
+    }
+}
+
+/// The most backtracks of a recursive pattern at one position of a line.
+///
+/// Counting them needs no clock, so it also bounds the search on
+/// wasm32-unknown-unknown. 100 000 take about 2 ms, and real code stays below.
+const RECURSIVE_RETRY_LIMIT: u64 = 100_000;
+
+/// The backtracks a recursive pattern may spend on reading a line past the
+/// best match of the others, before it is tried position by position.
+const RECURSIVE_SEARCH_BUDGET: u64 = 1_000;
+
+/// Whether `pattern` calls one of its groups. The type names of the C# and
+/// C++ grammars do, and backtrack exponentially on `a < b && c < d && ...`.
+fn is_recursive(pattern: &str) -> bool {
+    pattern.contains("\\g<")
+}
+
+/// What the searches of a line need to know about it.
+pub(crate) struct LineInfo {
+    /// Identifies the line in the search caches, unique in the process:
+    /// pooled ferroni scanners move between documents and reuse the results
+    /// of earlier searches of the text with the same id.
+    id: u64,
+    chars: CharMask,
+    /// Whether recursive patterns may backtrack a lot on the line: they do
+    /// when it repeats the characters around which a type name can be read
+    /// in several ways. This is a heuristic: with at most 10 of them, the
+    /// slowest fuzzed line of C#, C++ or Apex fragments took 41 ms.
+    limited: bool,
+}
+
+impl LineInfo {
+    pub fn new(line: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut ambiguous = 0;
+        let mut previous = 0;
+        for b in line.bytes().filter(|&b| b != b' ') {
+            // Only empty items count: `[,,]` is a C# type, unlike `f(a, b)`.
+            if b"<([{.&*".contains(&b) || (b == b',' && previous == b',') {
+                ambiguous += 1;
+            }
+            previous = b;
+        }
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            chars: CharMask::of(line),
+            limited: ambiguous > 10,
+        }
+    }
+}
+
+/// A recursive pattern of a scanner.
+///
+/// On a [limited](LineInfo::limited) line, it is searched apart from the
+/// others, with [`RECURSIVE_RETRY_LIMIT`]: a ferroni scanner only has
+/// process-wide limits, and turns its DFA pre-filter off when they change.
+struct RecursivePattern {
+    index: usize,
+    filter: Option<Prefilter>,
+    regex: ferroni::Regex,
+    /// Its matches depend on where the search starts (`\G`).
+    start_anchored: bool,
+}
+
+/// What is known of the matches of a [`RecursivePattern`] in a line: none
+/// starts in `from..until`, and `found` starts at `until`.
+#[derive(Default)]
+struct RecursiveSearch {
+    line: u64,
+    from: usize,
+    until: usize,
+    found: Option<ScanMatch>,
+    /// A search of the line went over [`RECURSIVE_SEARCH_BUDGET`].
+    costly: bool,
+}
+
+impl RecursivePattern {
+    fn may_match(&self, line: &LineInfo) -> bool {
+        self.filter.as_ref().is_none_or(|f| f.may_match(line.chars))
+    }
+
+    /// The first match in `text` from `start`. Matches from `bound` lose to
+    /// one of another pattern, and may be left out. A search that reaches
+    /// the limit gives the pattern up for the rest of the line.
+    fn find<'c>(
+        &self,
+        text: &str,
+        start: usize,
+        bound: Option<usize>,
+        line: &LineInfo,
+        last: &'c mut RecursiveSearch,
+    ) -> Option<&'c ScanMatch> {
+        if !self.may_match(line) {
+            return None;
+        }
+        let known = last.from..=last.until;
+        if last.line != line.id
+            || !known.contains(&start)
+            || (self.start_anchored && last.from != start)
+        {
+            *last = RecursiveSearch {
+                line: line.id,
+                from: start,
+                until: start,
+                found: None,
+                costly: last.costly && last.line == line.id,
+            };
+        }
+        if last.found.is_some() || last.until > text.len() {
+            return last.found.as_ref();
+        }
+        let Some(bound) = bound.filter(|_| !self.start_anchored) else {
+            self.search(text, 0, last);
+            return last.found.as_ref();
+        };
+        if last.until < bound && !last.costly {
+            self.search(text, RECURSIVE_SEARCH_BUDGET, last);
+        }
+        if last.costly {
+            // Each attempt may read the whole line, so make only the useful
+            // ones. A ferroni search with an end also hides the text after
+            // it, and `\G` would match at each position tried here.
+            let mut limits = onig_new_match_param();
+            limits.retry_limit_in_match = RECURSIVE_RETRY_LIMIT;
+            while last.found.is_none() && last.until < bound.min(text.len() + 1) {
+                let (result, _) = onig_match_with_param(
+                    self.regex.as_raw(),
+                    text.as_bytes(),
+                    text.len(),
+                    last.until,
+                    None,
+                    OnigOptionType::NONE,
+                    &limits,
+                );
+                match result {
+                    ONIG_MISMATCH => {
+                        let next = text[last.until..].chars().next();
+                        last.until += next.map_or(1, char::len_utf8);
+                    }
+                    ..=-1 => last.until = usize::MAX,
+                    _ => self.search(text, 0, last),
+                }
+            }
+        }
+        last.found.as_ref()
+    }
+
+    /// Searches the rest of the line, within `budget` backtracks if not 0.
+    fn search(&self, text: &str, budget: u64, last: &mut RecursiveSearch) {
+        let options = SearchOptions::new()
+            .retry_limit_in_match(RECURSIVE_RETRY_LIMIT)
+            .retry_limit_in_search(budget);
+        let result = self.regex.captures_at_with(text, last.until, options);
+        if matches!(result, Err(RegexError::RetryLimitInSearchOver)) {
+            last.costly = true;
+            return;
+        }
+        last.found = result.ok().flatten().map(|groups| ScanMatch {
+            index: self.index,
+            captures: (0..groups.len())
+                .map(|i| {
+                    groups
+                        .get(i)
+                        .map_or_else(CaptureIndex::default, |m| CaptureIndex {
+                            start: m.start(),
+                            end: m.end(),
+                            length: m.end() - m.start(),
+                        })
+                })
+                .collect(),
+        });
+        last.until = last
+            .found
+            .as_ref()
+            .map_or(usize::MAX, |m| m.captures[0].start);
+    }
+}
 
 /// A list of patterns.
 ///
@@ -53,13 +260,19 @@ pub(crate) struct Scanner {
     literal: Option<Box<str>>,
     cache: PatternCache,
     pool: Mutex<Vec<ferroni::Scanner>>,
+    /// Like `pool`, for scanners where the recursive patterns never match.
+    limited_pool: Mutex<Vec<ferroni::Scanner>>,
+    /// The recursive patterns, compiled on the first search that limits them.
+    recursive: OnceLock<Box<[RecursivePattern]>>,
 }
 
 /// The search state of a scanner on one document: a ferroni scanner taken
-/// from its pool.
+/// from its pool, and the last searches of the recursive patterns.
 #[derive(Default)]
 pub(crate) struct ScanCache {
     scanner: Option<ferroni::Scanner>,
+    limited_scanner: Option<ferroni::Scanner>,
+    recursive: Vec<RecursiveSearch>,
 }
 
 impl Scanner {
@@ -81,23 +294,49 @@ impl Scanner {
             patterns: patterns.iter().map(|p| p.as_ref().into()).collect(),
             filters,
             cache: cache.clone(),
-            pool: Mutex::new(Vec::new()),
+            pool: Mutex::default(),
+            limited_pool: Mutex::default(),
+            recursive: OnceLock::new(),
         }
     }
 
-    fn take(&self) -> ferroni::Scanner {
-        if let Some(scanner) = self
-            .pool
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop()
-        {
+    fn recursive(&self) -> &[RecursivePattern] {
+        self.recursive.get_or_init(|| {
+            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            self.patterns
+                .iter()
+                .enumerate()
+                .filter(|(_, pattern)| is_recursive(pattern))
+                .filter_map(|(index, pattern)| {
+                    Some(RecursivePattern {
+                        index,
+                        filter: Prefilter::new(pattern),
+                        regex: cache.recursive(pattern)?,
+                        start_anchored: pattern.contains("\\G"),
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn take(&self, limited: bool) -> ferroni::Scanner {
+        let pool = if limited {
+            &self.limited_pool
+        } else {
+            &self.pool
+        };
+        if let Some(scanner) = pool.lock().unwrap_or_else(PoisonError::into_inner).pop() {
             return scanner;
         }
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let cache = &mut cache.scanner;
         let config = ScannerConfig::default();
-        let refs: Vec<&str> = self.patterns.iter().map(|p| &**p).collect();
-        match ferroni::Scanner::with_pattern_cache(&refs, &config, &mut cache) {
+        let refs: Vec<&str> = self
+            .patterns
+            .iter()
+            .map(|p| if limited && is_recursive(p) { NEVER } else { p })
+            .collect();
+        match ferroni::Scanner::with_pattern_cache(&refs, &config, cache) {
             Ok(scanner) => scanner,
             Err(_) => {
                 // Replace each invalid pattern with one that never matches,
@@ -105,14 +344,14 @@ impl Scanner {
                 let valid: Vec<&str> = refs
                     .iter()
                     .map(|&p| {
-                        if ferroni::Scanner::with_pattern_cache(&[p], &config, &mut cache).is_ok() {
+                        if ferroni::Scanner::with_pattern_cache(&[p], &config, cache).is_ok() {
                             p
                         } else {
                             NEVER
                         }
                     })
                     .collect();
-                ferroni::Scanner::with_pattern_cache(&valid, &config, &mut cache)
+                ferroni::Scanner::with_pattern_cache(&valid, &config, cache)
                     .expect("valid patterns compile")
             }
         }
@@ -121,11 +360,15 @@ impl Scanner {
     /// Gives the ferroni scanner of `cache`, taken from this scanner's pool,
     /// back to the pool.
     pub fn release(&self, cache: &mut ScanCache) {
-        if let Some(scanner) = cache.scanner.take() {
-            self.pool
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(scanner);
+        for (scanner, pool) in [
+            (cache.scanner.take(), &self.pool),
+            (cache.limited_scanner.take(), &self.limited_pool),
+        ] {
+            if let Some(scanner) = scanner {
+                pool.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(scanner);
+            }
         }
     }
 
@@ -134,39 +377,28 @@ impl Scanner {
     pub fn find_next_match(&self, text: &str, start: usize) -> Option<ScanMatch> {
         let mut cache = ScanCache::default();
         let found = self
-            .find_next_match_cached(
-                text,
-                start,
-                CharMask::of(text),
-                &mut cache,
-                next_text_id(),
-                None,
-            )
+            .find_next_match_cached(text, start, &LineInfo::new(text), &mut cache, None)
             .unwrap();
         self.release(&mut cache);
         found
     }
 
     /// Like `find_next_match`, reusing the results of previous searches of
-    /// the same text. `text_id` must identify `text`: two different texts
-    /// searched with one cache must never share an id (see [`next_text_id`]).
-    ///
-    /// `chars` must contain every character of `text`, and may contain more:
-    /// the mask of a whole line serves for its prefixes.
+    /// the same line. `line` describes the whole line: `text` is the line or
+    /// a prefix of it, and each prefix needs a cache of its own.
     pub fn find_next_match_cached(
         &self,
         text: &str,
         start: usize,
-        chars: CharMask,
+        line: &LineInfo,
         cache: &mut ScanCache,
-        text_id: u64,
         deadline: Option<Instant>,
     ) -> Result<Option<ScanMatch>, ScanInterrupted> {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(ScanInterrupted);
         }
         if let Some(filters) = &self.filters {
-            if !filters.iter().any(|f| f.may_match(chars)) {
+            if !filters.iter().any(|f| f.may_match(line.chars)) {
                 return Ok(None);
             }
         }
@@ -180,12 +412,16 @@ impl Scanner {
                 }],
             }));
         }
-        let scanner = cache.scanner.get_or_insert_with(|| self.take());
-        let found = scanner.find_next_match_with_id(text, text_id, start, ScannerFindOptions::NONE);
-        if deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(ScanInterrupted);
+        let recursive = if line.limited { self.recursive() } else { &[] };
+        let limited = recursive.iter().any(|p| p.may_match(line));
+        let scanner = if limited {
+            &mut cache.limited_scanner
+        } else {
+            &mut cache.scanner
         }
-        Ok(found.map(|m| ScanMatch {
+        .get_or_insert_with(|| self.take(limited));
+        let found = scanner.find_next_match_with_id(text, line.id, start, ScannerFindOptions::NONE);
+        let mut best = found.map(|m| ScanMatch {
             index: m.index,
             captures: m
                 .captures()
@@ -196,23 +432,40 @@ impl Scanner {
                     length: c.length,
                 })
                 .collect(),
-        }))
+        });
+        if limited {
+            cache
+                .recursive
+                .resize_with(recursive.len(), Default::default);
+            for (pattern, last) in recursive.iter().zip(&mut cache.recursive) {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    return Err(ScanInterrupted);
+                }
+                let rank = |m: &ScanMatch| (m.captures[0].start, m.index);
+                // At the start of the best match, the first pattern wins.
+                let bound = best
+                    .as_ref()
+                    .map(|b| b.captures[0].start + usize::from(pattern.index < b.index));
+                if bound.is_some_and(|bound| bound <= start) {
+                    break;
+                }
+                if let Some(m) = pattern.find(text, start, bound, line, last) {
+                    if best.as_ref().is_none_or(|b| rank(m) < rank(b)) {
+                        best = Some(m.clone());
+                    }
+                }
+            }
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(ScanInterrupted);
+        }
+        Ok(best)
     }
 }
 
-/// A pattern that never matches.
-const NEVER: &str = "(?!)";
-
-/// A fresh id for a text searched by scanners, unique in the process.
-///
-/// ferroni scanners reuse the results of earlier searches of the text with
-/// the same id, and pooled scanners move between documents, so ids are
-/// never reused.
-pub(crate) fn next_text_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
+/// A pattern that never matches. ferroni's DFA pre-filter covers it, unlike
+/// `(?!)`, which is tried at each position.
+const NEVER: &str = "[^\\s\\S]";
 
 #[cfg(test)]
 mod tests {
@@ -248,13 +501,13 @@ mod tests {
     fn cached_searches_are_isolated_by_text_and_keep_capture_positions() {
         let scanner = scanner(&["(a)?b", "c"]);
         let mut cache = ScanCache::default();
-        let (first_id, second_id) = (next_text_id(), next_text_id());
+        let (first_line, second_line) = (LineInfo::new("xab"), LineInfo::new("cbx"));
         let first = scanner
-            .find_next_match_cached("xab", 0, CharMask::of("xab"), &mut cache, first_id, None)
+            .find_next_match_cached("xab", 0, &first_line, &mut cache, None)
             .unwrap()
             .unwrap();
         let reused = scanner
-            .find_next_match_cached("xab", 1, CharMask::of("xab"), &mut cache, first_id, None)
+            .find_next_match_cached("xab", 1, &first_line, &mut cache, None)
             .unwrap()
             .unwrap();
         assert_eq!(first.captures, reused.captures);
@@ -262,13 +515,13 @@ mod tests {
         assert_eq!(first.captures[1].end, 2);
 
         let next = scanner
-            .find_next_match_cached("cbx", 0, CharMask::of("cbx"), &mut cache, second_id, None)
+            .find_next_match_cached("cbx", 0, &second_line, &mut cache, None)
             .unwrap()
             .unwrap();
         assert_eq!(next.index, 1);
         assert_eq!(next.captures[0].start, 0);
         let later = scanner
-            .find_next_match_cached("cbx", 1, CharMask::of("cbx"), &mut cache, second_id, None)
+            .find_next_match_cached("cbx", 1, &second_line, &mut cache, None)
             .unwrap()
             .unwrap();
         assert_eq!(later.index, 0);
@@ -281,12 +534,12 @@ mod tests {
         let scanner = scanner(&["a+"]);
         let mut first = ScanCache::default();
         let mut second = ScanCache::default();
-        let id = next_text_id();
+        let line = LineInfo::new("a");
         scanner
-            .find_next_match_cached("a", 0, CharMask::of("a"), &mut first, id, None)
+            .find_next_match_cached("a", 0, &line, &mut first, None)
             .unwrap();
         scanner
-            .find_next_match_cached("a", 0, CharMask::of("a"), &mut second, id, None)
+            .find_next_match_cached("a", 0, &line, &mut second, None)
             .unwrap();
         scanner.release(&mut first);
         scanner.release(&mut second);
@@ -301,9 +554,8 @@ mod tests {
         let result = scanner.find_next_match_cached(
             "x",
             0,
-            CharMask::of("x"),
+            &LineInfo::new("x"),
             &mut ScanCache::default(),
-            next_text_id(),
             Some(Instant::now()),
         );
         assert!(result.is_err());
@@ -324,6 +576,72 @@ mod tests {
         assert_eq!((m.index, m.captures[0].start, m.captures.len()), (0, 7, 1));
         assert!(literal.find_next_match("x = a", 0).is_none());
         assert!(literal.pool.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn limited_recursive_patterns_rank_like_the_others() {
+        let scanner = scanner(&[
+            "b\\(",
+            "(?<p>\\((?:\\g<p>|a)*\\))",
+            "\\(",
+            "\\G(?<q>a\\g<q>?)c",
+        ]);
+        // The dots make the second text limited, and match nothing.
+        for text in ["b((a)) aac", "b((a)) aac............."] {
+            let line = LineInfo::new(text);
+            assert_eq!(line.limited, text.contains('.'));
+            let mut cache = ScanCache::default();
+            // Ascending and repeated starts reuse earlier searches.
+            let found: Vec<_> = [0, 1, 1, 2, 3, 6, 7, 8]
+                .map(|start| {
+                    scanner
+                        .find_next_match_cached(text, start, &line, &mut cache, None)
+                        .unwrap()
+                        .map(|m| (m.index, m.captures[0].start, m.captures[0].end))
+                })
+                .into();
+            assert_eq!(
+                found,
+                [
+                    Some((0, 0, 2)),
+                    Some((1, 1, 6)),
+                    Some((1, 1, 6)),
+                    Some((1, 2, 5)),
+                    None,
+                    None,
+                    Some((3, 7, 10)),
+                    Some((3, 8, 10)),
+                ],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_pattern_over_the_limit_leaves_the_others() {
+        let scanner = scanner(&["(?<e>(?:\\(a*|\\g<e>)+)+!", "z"]);
+        let text = "(a".repeat(40) + "z";
+        assert_eq!(scanner.find_next_match(&text, 0).unwrap().index, 1);
+    }
+
+    #[test]
+    fn costly_recursive_pattern_is_searched_up_to_the_best_match() {
+        // Each `(` reads the rest of the line, and only the last one closes.
+        let scanner = scanner(&["é", "(?<p>\\((?:[^()]|\\g<p>)*\\))", "\\("]);
+        let text = "(é".repeat(500) + ")";
+        let line = LineInfo::new(&text);
+        let mut cache = ScanCache::default();
+        let mut start = 0;
+        let mut found = Vec::new();
+        while let Some(m) = scanner
+            .find_next_match_cached(&text, start, &line, &mut cache, None)
+            .unwrap()
+        {
+            start = m.captures[0].end;
+            found.push(m.index);
+        }
+        assert!(cache.recursive[0].costly);
+        assert_eq!(found, [[2, 0].repeat(499), vec![1]].concat());
     }
 
     #[test]

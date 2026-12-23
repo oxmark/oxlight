@@ -19,7 +19,7 @@ import { themes as themeInfos } from 'tm-themes'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const fixtures = join(root, 'tests', 'fixtures')
 
-const LANGS = ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css', 'vue']
+const LANGS = ['javascript', 'typescript', 'rust', 'php', 'markdown', 'python', 'shellscript', 'json', 'css', 'vue', 'csharp', 'cpp']
 const THEMES = ['github-dark', 'github-light', 'dracula', 'catppuccin-mocha', 'one-dark-pro', 'vitesse-light', 'nord', 'min-light']
 
 const langRegs = new Map()
