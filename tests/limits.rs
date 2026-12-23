@@ -151,6 +151,17 @@ fn cpp_nested_brackets_are_fast() {
 }
 
 #[test]
+fn cpp_words_on_one_line_are_linear() {
+    // Recursive patterns read all the words from each of them.
+    let h = highlighter();
+    let mut options = HighlightOptions::new("cpp", "github-dark");
+    options.tokenize_time_limit = None;
+    assert_linear("enum", 500, |n| {
+        h.code_to_html(&"enum ".repeat(n), &options).unwrap();
+    });
+}
+
+#[test]
 fn markdown_line_with_many_delimiters_is_linear() {
     // Recursive patterns read the line up to its end from each `**`.
     let h = highlighter();

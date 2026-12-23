@@ -843,7 +843,7 @@ struct Ctx<'a> {
     grammar: &'a Grammar,
     themes: &'a [&'a TextMateTheme],
     line_id: usize,
-    line: LineInfo,
+    line: LineInfo<'a>,
     line_length: usize,
     deadline: Option<Instant>,
     interrupted: Cell<bool>,
