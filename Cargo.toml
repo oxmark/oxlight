@@ -11,7 +11,7 @@ documentation = "https://docs.rs/oxlight"
 readme = "README.md"
 keywords = ["highlighting", "syntax", "textmate", "shiki"]
 categories = ["text-processing", "parsing"]
-exclude = ["/scripts", "/.github", "/tests", "/benches", "/docs/performance.md", "/fuzz"]
+exclude = ["/.agents", "/scripts", "/.github", "/tests", "/benches", "/docs/performance.md", "/fuzz"]
 
 [[bench]]
 name = "highlight"
