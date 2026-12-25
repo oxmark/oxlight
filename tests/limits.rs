@@ -218,3 +218,14 @@ fn notation_word_outside_the_basic_plane_terminates() {
         .unwrap();
     assert_eq!(html.matches("highlighted-word").count(), 2);
 }
+
+#[test]
+fn remove_comments_from_deep_nesting_is_linear() {
+    // Copying the scopes of each token took 586 MB for 4,000 lines.
+    let h = highlighter();
+    let mut options = HighlightOptions::new("json", "github-dark");
+    options.transformers = vec![Transformer::RemoveComments];
+    assert_linear("nested lines without comments", 1_000, |n| {
+        h.code_to_html(&"[\n".repeat(n), &options).unwrap();
+    });
+}

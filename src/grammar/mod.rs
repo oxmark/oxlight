@@ -96,6 +96,11 @@ fn standard_token_type(scope: &str) -> u8 {
     TOKEN_TYPE_NOT_SET
 }
 
+/// Whether `transformerRemoveComments` takes `scope` for a comment.
+fn is_comment(scope: &str) -> bool {
+    scope.starts_with("comment")
+}
+
 // ---------------------------------------------------------------------------
 // Scope stacks and the state stack
 // ---------------------------------------------------------------------------
@@ -110,6 +115,8 @@ pub(crate) struct AttributedScopeStack {
     attributes: TokenAttributes,
     /// Attributes for the other themes, in order.
     more_attributes: Box<[TokenAttributes]>,
+    /// Whether this scope or one below it is a comment.
+    pub is_comment: bool,
 }
 
 impl AttributedScopeStack {
@@ -131,6 +138,7 @@ impl AttributedScopeStack {
             attributes: merged.next().unwrap_or_default(),
             more_attributes: merged.collect(),
             scope_path,
+            is_comment: is_comment(scope_name),
         })
     }
 
@@ -166,6 +174,7 @@ impl AttributedScopeStack {
                 scope_path: new_path,
                 attributes,
                 more_attributes,
+                is_comment: result.is_comment || is_comment(scope),
             });
         }
         result
@@ -184,7 +193,8 @@ impl AttributedScopeStack {
         self.attributes == other.attributes && self.more_attributes == other.more_attributes
     }
 
-    /// The scope names, outermost first.
+    /// The scope names, outermost first. A stack can be as deep as the code
+    /// is long, so do not collect them for each token.
     pub fn scope_names(&self) -> Vec<&str> {
         self.scope_path.segments()
     }
@@ -329,8 +339,8 @@ impl StateStack {
 pub(crate) struct RawToken {
     pub start: usize,
     pub attributes: TokenAttributes,
-    /// Scope names, filled only when scopes were requested.
-    pub scopes: Option<Vec<String>>,
+    /// The scopes, filled only when they were requested.
+    pub scopes: Option<Rc<AttributedScopeStack>>,
 }
 
 /// A token produced for several themes at once: its boundaries are those of
@@ -390,7 +400,7 @@ impl LineTokens<'_> {
         tokens.push(RawToken {
             start,
             attributes,
-            scopes: self.with_scopes.then(|| scope_names(scopes)),
+            scopes: self.with_scopes.then(|| scopes.clone()),
         });
     }
 
@@ -418,20 +428,12 @@ impl LineTokens<'_> {
                 tokens.push(RawToken {
                     start: shared.start,
                     attributes,
-                    scopes: self.with_scopes.then(|| scope_names(&shared.scopes)),
+                    scopes: self.with_scopes.then(|| shared.scopes.clone()),
                 });
             }
             finish_tokens(tokens, stack, index, line_length, self.with_scopes);
         }
     }
-}
-
-fn scope_names(scopes: &AttributedScopeStack) -> Vec<String> {
-    scopes
-        .scope_names()
-        .into_iter()
-        .map(str::to_string)
-        .collect()
 }
 
 #[inline]
@@ -450,7 +452,7 @@ fn finish_tokens(
         tokens.push(RawToken {
             start: 0,
             attributes: scopes.attributes(theme),
-            scopes: with_scopes.then(|| scope_names(scopes)),
+            scopes: with_scopes.then(|| scopes.clone()),
         });
     }
 }
@@ -764,6 +766,7 @@ impl Grammar {
                         }),
                         attributes: default_attributes[0],
                         more_attributes: default_attributes[1..].into(),
+                        is_comment: false,
                     }),
                 };
                 let state = Rc::new(StateStack {

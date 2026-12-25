@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::error::{Error, Result};
-use crate::grammar::{LineScratch, StateStack};
+use crate::grammar::{AttributedScopeStack, LineScratch, StateStack};
 use crate::highlighter::{is_plain_lang, Highlighter};
 use crate::options::{
     ColorsRendering, DefaultColor, HighlightOptions, MergeWhitespaces, ThemeSelection,
@@ -234,7 +234,7 @@ pub(crate) struct Token<'a> {
     color: Option<&'a str>,
     font_style: u8,
     html_style: Option<Vec<(String, String)>>,
-    scopes: Option<Vec<String>>,
+    scopes: Option<Rc<AttributedScopeStack>>,
 }
 
 impl<'a> Token<'a> {
@@ -247,7 +247,10 @@ impl<'a> Token<'a> {
             bg_color: None,
             font_style: self.font_style,
             html_style: self.html_style,
-            scopes: self.scopes,
+            scopes: self.scopes.map(|scopes| {
+                let names = scopes.scope_names().into_iter();
+                names.map(str::to_owned).collect()
+            }),
         }
     }
 
@@ -446,10 +449,7 @@ pub(crate) fn comment_ranges(
         .expect("one theme");
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for token in lines.iter().flatten() {
-        let comment = token
-            .scopes
-            .as_ref()
-            .is_some_and(|scopes| scopes.iter().any(|s| s.starts_with("comment")));
+        let comment = token.scopes.as_ref().is_some_and(|s| s.is_comment);
         if !comment {
             continue;
         }
@@ -906,7 +906,14 @@ mod tests {
                 })
                 .collect();
             assert_eq!(together.len(), 3);
-            assert_eq!(format!("{together:?}"), format!("{separate:?}"));
+            let themed = |themes: Vec<Lines<'_>>| -> Vec<Vec<ThemedToken>> {
+                let tokens = |lines: Lines<'_>| {
+                    let tokens = lines.into_iter().flatten();
+                    tokens.map(Token::into_themed).collect()
+                };
+                themes.into_iter().map(tokens).collect()
+            };
+            assert_eq!(themed(together), themed(separate));
         }
     }
 
