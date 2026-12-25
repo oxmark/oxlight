@@ -194,3 +194,24 @@ fn transformers_match_shiki() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn lines_without_transformers_match_a_transformer_without_effect() {
+    let h = highlighter();
+    let code = "/** a */\nlet x = 'b' // c\n\n  f(x)\n";
+    for dual in [false, true] {
+        for root_style in [false, true] {
+            let mut options = if dual {
+                let themes = [("light", "github-light"), ("dark", "github-dark")];
+                HighlightOptions::with_themes("javascript", themes)
+            } else {
+                HighlightOptions::new("javascript", "github-dark")
+            };
+            options.root_style = root_style;
+            let direct = h.code_to_lines(code, &options).unwrap();
+            options.transformers = vec![Transformer::RemoveNotationEscape];
+            let transformed = h.code_to_lines(code, &options).unwrap();
+            assert_eq!(format!("{direct:?}"), format!("{transformed:?}"));
+        }
+    }
+}
