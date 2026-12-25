@@ -983,7 +983,7 @@ fn parse_meta_words(meta: &str) -> Vec<String> {
 }
 
 /// A decoration of `transformerMetaWordHighlight`, in UTF-16 offsets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Decoration {
     start: usize,
     end: usize,
@@ -1084,6 +1084,8 @@ fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]
     }
     let mut sorted = decorations.to_vec();
     sorted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
+    // A word given twice decorates the same places: once is enough.
+    sorted.dedup();
     // `verifyIntersections`, which compares every pair. Non-empty decorations
     // that do not overlap never intersect, and need no pair checked.
     let disjoint = sorted.iter().all(|d| d.start < d.end)

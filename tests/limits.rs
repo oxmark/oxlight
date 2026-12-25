@@ -215,6 +215,10 @@ fn meta_word_highlight_is_linear() {
     assert_linear("meta words on many lines", 2_000, |n| {
         h.code_to_html(&"a\n".repeat(n), &options).unwrap();
     });
+    options.meta = Some("/a/ /a/".into());
+    assert_linear("a meta word given twice", 2_000, |n| {
+        h.code_to_html(&"a".repeat(n), &options).unwrap();
+    });
 }
 
 #[test]
