@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.4](https://github.com/oxmark/oxlight/compare/v0.3.3...v0.3.4) (2026-12-25)
+
+
+### Features
+
+* highlight Vue directives and the languages embedded in Markdown ([#55](https://github.com/oxmark/oxlight/issues/55)) ([0254c26](https://github.com/oxmark/oxlight/commit/0254c26a49de13cba46461f1f2711cd07c9a7575))
+
+
+### Bug Fixes
+
+* bound recursive patterns and nested captures ([#57](https://github.com/oxmark/oxlight/issues/57)) ([d7333c5](https://github.com/oxmark/oxlight/commit/d7333c5fa7247c8316440ebd3600c416256a9fd2))
+* bound the memory and time of transformers and injections on hostile input ([#60](https://github.com/oxmark/oxlight/issues/60)) ([131a726](https://github.com/oxmark/oxlight/commit/131a7263bd3dbf44dde528d40d8aaeab0bd6ce3b))
+
 ## [0.3.3](https://github.com/oxmark/oxlight/compare/v0.3.2...v0.3.3) (2026-12-17)
 
 
