@@ -85,19 +85,6 @@ impl Regex {
             .and_then(|whole| whole.find(text))
             .is_some()
     }
-
-    /// `text` with every match removed.
-    pub(crate) fn remove_all(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut last = 0;
-        for caps in self.captures_iter(text) {
-            let (start, end) = caps.pos(0).unwrap();
-            out.push_str(&text[last..start]);
-            last = end;
-        }
-        out.push_str(&text[last..]);
-        out
-    }
 }
 
 /// A match and its groups.
@@ -167,7 +154,6 @@ mod tests {
             .map(|c| c.pos(0).unwrap())
             .collect();
         assert_eq!(found, [(0, 0), (1, 3), (4, 4)]);
-        assert_eq!(re.remove_all("baab"), "bb");
     }
 
     #[test]

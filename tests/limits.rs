@@ -229,6 +229,17 @@ fn notation_word_highlight_is_linear() {
 }
 
 #[test]
+fn notation_after_many_spaces_is_linear() {
+    let h = highlighter();
+    let mut options = HighlightOptions::new("javascript", "github-dark");
+    options.transformers = vec![Transformer::NotationDiff];
+    assert_linear("spaces in a comment", 4_000, |n| {
+        let code = format!("// {}x [!code ++]", " ".repeat(n));
+        h.code_to_html(&code, &options).unwrap();
+    });
+}
+
+#[test]
 fn notation_word_outside_the_basic_plane_terminates() {
     let h = highlighter();
     let mut options = HighlightOptions::new("javascript", "github-dark");
