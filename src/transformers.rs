@@ -14,6 +14,8 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -334,6 +336,26 @@ fn remove_notations(regex: &Regex, text: &str, hash: bool, count: usize) -> Stri
     out
 }
 
+/// The lines that notations of one class, or of one word, already changed:
+/// doing it again changes nothing. Comments come from top to bottom, so one
+/// range is enough to visit each line once when every line has a notation.
+#[derive(Default)]
+struct Covered(Range<usize>);
+
+impl Covered {
+    /// Adds `lines` and returns the ones to change.
+    fn add(&mut self, lines: Range<usize>) -> Range<usize> {
+        if (self.0.start..=self.0.end).contains(&lines.start) {
+            let new = self.0.end..lines.end.max(self.0.end);
+            self.0.end = new.end;
+            new
+        } else {
+            self.0 = lines.clone();
+            lines
+        }
+    }
+}
+
 /// `matchToken`: the prefix (with the leading spaces), body and suffix of a
 /// comment token.
 fn match_token(text: &str, is_last: bool) -> Option<([String; 2], Option<String>)> {
@@ -594,12 +616,13 @@ impl<'t> Tree<'t> {
         on_match: &OnMatch<'_>,
     ) {
         let lines = self.line_ids();
-        let mut to_remove = Vec::new();
+        let mut to_remove = HashSet::new();
+        let mut covered: HashMap<String, Covered> = HashMap::new();
         for comment in comments.iter_mut() {
             if comment.info[1].is_empty() {
                 continue;
             }
-            let Some(mut line_idx) = lines.iter().position(|&l| l == comment.line) else {
+            let Some(mut line_idx) = lines.binary_search(&comment.line).ok() else {
                 // Shiki would index line -1 here; it cannot happen, since a
                 // removed line's comment is emptied first.
                 continue;
@@ -630,7 +653,8 @@ impl<'t> Tree<'t> {
                         let class = class_map.iter().find(|(k, _)| *k == name).map(|(_, c)| *c);
                         if let Some(class) = class {
                             let end_line = line_idx.saturating_add(line_count(1)).min(lines.len());
-                            for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                            let covered = covered.entry(class.to_owned()).or_default();
+                            for &line in &lines[covered.add(line_idx..end_line)] {
                                 add_class(&mut self.lines[line].attrs, class);
                             }
                         }
@@ -641,7 +665,12 @@ impl<'t> Tree<'t> {
                         let end_line = line_idx
                             .saturating_add(line_count(lines.len()))
                             .min(lines.len());
-                        for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                        // The comment's own line is not covered: the word is
+                        // not highlighted in the comment itself.
+                        let own = line_idx..end_line.min(line_idx + 1);
+                        let others = covered.entry(word.clone()).or_default();
+                        let others = others.add(own.end..end_line);
+                        for &line in lines[own].iter().chain(&lines[others]) {
                             let mut next_id = self.next_id;
                             highlight_word_in_line(
                                 &mut self.lines[line],
@@ -670,7 +699,7 @@ impl<'t> Tree<'t> {
             comment.info[1] = if is_empty { String::new() } else { body };
             let line = comment.line;
             if is_empty && comment.is_line_comment_only {
-                to_remove.push(line);
+                to_remove.insert(line);
             } else if is_empty && comment.is_jsx_style {
                 if let Some(i) = self.span_index(line, comment.token) {
                     let from = i.saturating_sub(1);
@@ -703,15 +732,17 @@ impl<'t> Tree<'t> {
                 }
             }
         }
-        for line in to_remove {
-            if let Some(index) = self.children.iter().position(|&c| c == Child::Line(line)) {
-                let len = if self.children.get(index + 1) == Some(&Child::Newline) {
-                    2
-                } else {
-                    1
+        if !to_remove.is_empty() {
+            // Each line goes with the line break after it.
+            let mut after_removed = false;
+            self.children.retain(|child| {
+                let removed = match child {
+                    Child::Line(line) => to_remove.contains(line),
+                    Child::Newline => after_removed,
                 };
-                self.children.drain(index..index + len);
-            }
+                after_removed = removed && *child != Child::Newline;
+                !removed
+            });
         }
     }
 

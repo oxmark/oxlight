@@ -229,6 +229,25 @@ fn notation_word_highlight_is_linear() {
 }
 
 #[test]
+fn notations_on_every_line_are_linear() {
+    let h = highlighter();
+    let mut options = HighlightOptions::new("javascript", "github-dark");
+    options.transformers = vec![
+        Transformer::NotationHighlight,
+        Transformer::NotationWordHighlight,
+    ];
+    for line in [
+        "a // [!code hl:99999]\n",
+        "a // [!code word:a]\n",
+        "// [!code hl]\n",
+    ] {
+        assert_linear(line, 500, |n| {
+            h.code_to_html(&line.repeat(n), &options).unwrap();
+        });
+    }
+}
+
+#[test]
 fn notation_after_many_spaces_is_linear() {
     let h = highlighter();
     let mut options = HighlightOptions::new("javascript", "github-dark");
