@@ -213,7 +213,7 @@ assert_eq!(code.lines[0].class, "line diff add");
 `tests/golden.rs` compares the HTML of oxlight with the HTML of Shiki 4.6
 for 11 samples, 10 languages and 8 themes, plus a light/dark rendering.
 `tests/transformers.rs` compares the transformers with
-`@shikijs/transformers` 4.6 on 61 cases. The fixtures are generated from the
+`@shikijs/transformers` 4.6 on 66 cases. The fixtures are generated from the
 real Shiki:
 
 ```sh
