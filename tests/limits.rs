@@ -229,3 +229,19 @@ fn remove_comments_from_deep_nesting_is_linear() {
         h.code_to_html(&"[\n".repeat(n), &options).unwrap();
     });
 }
+
+#[test]
+fn indent_guides_on_empty_lines_are_bounded() {
+    let mut options = HighlightOptions::new("json", "github-dark");
+    options.transformers = vec![Transformer::RenderIndentGuides];
+    let h = highlighter();
+    let guides = |level: usize| {
+        let indented = "\t".repeat(level) + "1";
+        let html = h
+            .code_to_html(&format!("{indented}\n\n{indented}"), &options)
+            .unwrap();
+        html.matches("--indent-offset").count()
+    };
+    assert_eq!(guides(100), 100);
+    assert_eq!(guides(1_000), 100);
+}

@@ -422,6 +422,10 @@ fn is_value(node: &Node<'_>, value: &str) -> bool {
     }
 }
 
+/// The most indent guides on an empty line. Shiki has no limit, and 6 KB of
+/// tabs and empty lines give 243 MB of HTML.
+const MAX_EMPTY_LINE_GUIDES: usize = 100;
+
 impl<'t> Tree<'t> {
     fn line_ids(&self) -> Vec<usize> {
         self.children
@@ -707,7 +711,7 @@ impl<'t> Tree<'t> {
             };
             let ranges = indent_ranges(&blanks, indent);
             for (empty, empty_level) in empty_lines.drain(..) {
-                let count = ranges.len().min(empty_level + 1);
+                let count = ranges.len().min(empty_level + 1).min(MAX_EMPTY_LINE_GUIDES);
                 let guides = (0..count).map(|i| {
                     Node::El(El {
                         id: 0,

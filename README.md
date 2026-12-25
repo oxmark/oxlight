@@ -201,6 +201,9 @@ assert_eq!(code.lines[0].class, "line diff add");
 - Transformers that Shiki cannot run without crashing (an empty indent
   guide read by `transformerRenderWhitespace` or by a notation) skip the
   empty span instead.
+- An empty line gets at most 100 indent guides from
+  `transformerRenderIndentGuides`, so that a short input cannot produce a huge
+  output.
 - Not ported yet: custom transformers and decorations, the `ansi` language,
   the `inline` structure, grammar state across calls, explanations with theme
   settings.
