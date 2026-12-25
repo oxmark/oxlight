@@ -1,20 +1,29 @@
 //! Scope selectors (`source.js - comment, L:text.html`), ported from `matcher.ts`.
 
+/// A list of names that scopes must match in order, with any scopes between.
+pub(crate) type Names = Vec<String>;
+
+/// The [`Names`] of a [`Matcher`] are kept apart, in a list shared by several
+/// matchers: how many names of each list a scope stack matches is enough to
+/// evaluate them, and is known from the parent stack and the last scope.
 #[derive(Debug, Clone)]
 pub(crate) enum Matcher {
-    Names(Vec<String>),
+    /// The index of a list of names.
+    Names(usize),
     Not(Option<Box<Matcher>>),
     And(Vec<Matcher>),
     Or(Vec<Matcher>),
 }
 
 impl Matcher {
-    pub fn matches(&self, scopes: &[&str]) -> bool {
+    /// Whether the scopes match, given `matched[i]`, how many names of
+    /// `names[i]` they match.
+    pub fn matches(&self, names: &[Names], matched: &[usize]) -> bool {
         match self {
-            Matcher::Names(names) => name_matcher(names, scopes),
-            Matcher::Not(inner) => inner.as_ref().is_some_and(|m| !m.matches(scopes)),
-            Matcher::And(all) => all.iter().all(|m| m.matches(scopes)),
-            Matcher::Or(any) => any.iter().any(|m| m.matches(scopes)),
+            Matcher::Names(i) => matched[*i] == names[*i].len(),
+            Matcher::Not(inner) => inner.as_ref().is_some_and(|m| !m.matches(names, matched)),
+            Matcher::And(all) => all.iter().all(|m| m.matches(names, matched)),
+            Matcher::Or(any) => any.iter().any(|m| m.matches(names, matched)),
         }
     }
 }
@@ -26,11 +35,13 @@ pub(crate) struct MatcherWithPriority {
     pub priority: i32,
 }
 
-/// Parses a selector into its comma separated alternatives.
-pub(crate) fn create_matchers(selector: &str) -> Vec<MatcherWithPriority> {
+/// Parses a selector into its comma separated alternatives, and adds its lists
+/// of names to `names`.
+pub(crate) fn create_matchers(selector: &str, names: &mut Vec<Names>) -> Vec<MatcherWithPriority> {
     let mut parser = SelectorParser {
         tokens: tokenize(selector),
         pos: 0,
+        names,
     };
     let mut results = Vec::new();
     while parser.peek().is_some() {
@@ -58,6 +69,7 @@ pub(crate) fn create_matchers(selector: &str) -> Vec<MatcherWithPriority> {
 struct SelectorParser<'a> {
     tokens: Vec<&'a str>,
     pos: usize,
+    names: &'a mut Vec<Names>,
 }
 
 impl<'a> SelectorParser<'a> {
@@ -90,7 +102,8 @@ impl<'a> SelectorParser<'a> {
                 names.push(token.to_string());
                 self.next();
             }
-            return Some(Matcher::Names(names));
+            self.names.push(names);
+            return Some(Matcher::Names(self.names.len() - 1));
         }
         None
     }
@@ -155,20 +168,20 @@ fn tokenize(input: &str) -> Vec<&str> {
     tokens
 }
 
-fn name_matcher(identifiers: &[String], scopes: &[&str]) -> bool {
-    if scopes.len() < identifiers.len() {
-        return false;
-    }
-    let mut last_index = 0;
-    identifiers.iter().all(|identifier| {
-        for (i, scope) in scopes.iter().enumerate().skip(last_index) {
-            if scopes_are_matching(scope, identifier) {
-                last_index = i + 1;
-                return true;
-            }
+/// Adds `scope` to a stack that matches `matched[i]` names of `names[i]`.
+/// Returns whether that matches more names.
+pub(crate) fn push_scope(names: &[Names], matched: &mut [usize], scope: &str) -> bool {
+    let mut changed = false;
+    for (names, matched) in names.iter().zip(matched) {
+        if names
+            .get(*matched)
+            .is_some_and(|name| scopes_are_matching(scope, name))
+        {
+            *matched += 1;
+            changed = true;
         }
-        false
-    })
+    }
+    changed
 }
 
 fn scopes_are_matching(this_scope: &str, scope: &str) -> bool {
@@ -186,9 +199,13 @@ mod tests {
     use super::*;
 
     fn m(selector: &str, scopes: &[&str]) -> bool {
-        create_matchers(selector)
-            .iter()
-            .any(|x| x.matcher.matches(scopes))
+        let mut names = Vec::new();
+        let matchers = create_matchers(selector, &mut names);
+        let mut matched = vec![0; names.len()];
+        for scope in scopes {
+            push_scope(&names, &mut matched, scope);
+        }
+        matchers.iter().any(|x| x.matcher.matches(&names, &matched))
     }
 
     #[test]
@@ -200,7 +217,9 @@ mod tests {
         assert!(m("source.js - comment", &["source.js", "string.quoted"]));
         assert!(m("text, source", &["source.js"]));
         assert!(m("(text | source) - comment", &["source.js"]));
-        let ms = create_matchers("L:text.html.markdown - (comment | string)");
+        assert!(m("a b a", &["a", "a", "b.c", "a"]));
+        assert!(!m("a b a", &["a", "b", "b"]));
+        let ms = create_matchers("L:text.html.markdown - (comment | string)", &mut Vec::new());
         assert_eq!(ms.len(), 1);
         assert_eq!(ms[0].priority, -1);
     }

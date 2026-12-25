@@ -184,6 +184,26 @@ fn deep_nesting_over_many_lines_is_linear() {
 }
 
 #[test]
+fn deep_nesting_with_injections_is_linear() {
+    // The selector of an injection depends on every scope of the stack.
+    let mut h = highlighter();
+    h.load_language_json(
+        r##"{"name":"nested","scopeName":"source.nested","patterns":[{"include":"#a"}],
+            "repository":{"a":{"name":"meta.a","begin":"\\[","end":"\\]","patterns":[{"include":"#a"}]}},
+            "injections":{
+                "source.nested - (comment | string)":{"match":"x"},
+                "source.nested meta.none":{"match":"y"},
+                "source meta.a meta.b":{"match":"z"}
+            }}"##,
+    )
+    .unwrap();
+    let options = HighlightOptions::new("nested", "github-dark");
+    assert_linear("nested lines", 4_000, |n| {
+        h.code_to_html(&"[\n".repeat(n), &options).unwrap();
+    });
+}
+
+#[test]
 fn meta_word_highlight_is_linear() {
     let h = highlighter();
     let mut options = HighlightOptions::new("text", "github-dark");

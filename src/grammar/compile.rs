@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::matcher::{create_matchers, Matcher};
+use super::matcher::{create_matchers, Matcher, Names};
 use super::raw::{RawCaptures, RawGrammar, RawIdx};
 use super::rule::{CaptureRules, RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
 
@@ -28,6 +28,8 @@ pub(crate) struct CompiledRules {
     pub rules: Vec<Rule>,
     pub root_id: RuleId,
     pub injections: Vec<Injection>,
+    /// The names that the matchers of `injections` refer to.
+    pub injection_names: Vec<Names>,
 }
 
 type InstId = usize;
@@ -81,9 +83,10 @@ pub(crate) fn compile(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Comp
     let root_id = c.rule_id((0, self_rule), &Repo::top(0));
 
     let mut injections = Vec::new();
+    let mut injection_names = Vec::new();
     for (selector, idx) in &root.injections {
         let rule_id = c.rule_id((0, *idx), &Repo::top(0));
-        for m in create_matchers(selector) {
+        for m in create_matchers(selector, &mut injection_names) {
             injections.push(Injection {
                 matcher: m.matcher,
                 rule_id,
@@ -100,7 +103,7 @@ pub(crate) fn compile(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Comp
             continue;
         };
         let rule_id = c.rule_id((inst, raw.grammar_rule), &Repo::top(inst));
-        for m in create_matchers(selector) {
+        for m in create_matchers(selector, &mut injection_names) {
             injections.push(Injection {
                 matcher: m.matcher,
                 rule_id,
@@ -121,6 +124,7 @@ pub(crate) fn compile(root: Arc<RawGrammar>, lookup: &dyn GrammarLookup) -> Comp
         rules,
         root_id,
         injections,
+        injection_names,
     }
 }
 
