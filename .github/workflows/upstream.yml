@@ -23,6 +23,8 @@ jobs:
         run: |
           set -euo pipefail
           jq -r '.dependencies | to_entries[] | select(.value | test("^[0-9]")) | "\(.key) \(.value)"' scripts/fixtures/package.json > pins.txt
+          # All of them: an old issue must not be opened again.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title' > titles.txt
           while read -r package pinned; do
             latest=$(npm view "$package" version < /dev/null)
             echo "$package: pinned $pinned, latest $latest"
@@ -30,7 +32,7 @@ jobs:
               continue
             fi
             title="Upstream: $package $latest is out (port follows $pinned)"
-            if gh api "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[].title' | grep -qxF "$title"; then
+            if grep -qxF "$title" titles.txt; then
               continue
             fi
             gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$package $latest is published on npm, and this repository is checked against $pinned. Review the upstream changelog: https://www.npmjs.com/package/$package?activeTab=versions" < /dev/null > /dev/null
