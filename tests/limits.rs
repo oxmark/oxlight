@@ -184,6 +184,26 @@ fn deep_nesting_over_many_lines_is_linear() {
 }
 
 #[test]
+fn deep_nesting_with_injections_is_linear() {
+    // The selector of an injection depends on every scope of the stack.
+    let mut h = highlighter();
+    h.load_language_json(
+        r##"{"name":"nested","scopeName":"source.nested","patterns":[{"include":"#a"}],
+            "repository":{"a":{"name":"meta.a","begin":"\\[","end":"\\]","patterns":[{"include":"#a"}]}},
+            "injections":{
+                "source.nested - (comment | string)":{"match":"x"},
+                "source.nested meta.none":{"match":"y"},
+                "source meta.a meta.b":{"match":"z"}
+            }}"##,
+    )
+    .unwrap();
+    let options = HighlightOptions::new("nested", "github-dark");
+    assert_linear("nested lines", 4_000, |n| {
+        h.code_to_html(&"[\n".repeat(n), &options).unwrap();
+    });
+}
+
+#[test]
 fn meta_word_highlight_is_linear() {
     let h = highlighter();
     let mut options = HighlightOptions::new("text", "github-dark");
@@ -194,6 +214,10 @@ fn meta_word_highlight_is_linear() {
     });
     assert_linear("meta words on many lines", 2_000, |n| {
         h.code_to_html(&"a\n".repeat(n), &options).unwrap();
+    });
+    options.meta = Some("/a/ /a/".into());
+    assert_linear("a meta word given twice", 2_000, |n| {
+        h.code_to_html(&"a".repeat(n), &options).unwrap();
     });
 }
 
@@ -209,6 +233,36 @@ fn notation_word_highlight_is_linear() {
 }
 
 #[test]
+fn notations_on_every_line_are_linear() {
+    let h = highlighter();
+    let mut options = HighlightOptions::new("javascript", "github-dark");
+    options.transformers = vec![
+        Transformer::NotationHighlight,
+        Transformer::NotationWordHighlight,
+    ];
+    for line in [
+        "a // [!code hl:99999]\n",
+        "a // [!code word:a]\n",
+        "// [!code hl]\n",
+    ] {
+        assert_linear(line, 500, |n| {
+            h.code_to_html(&line.repeat(n), &options).unwrap();
+        });
+    }
+}
+
+#[test]
+fn notation_after_many_spaces_is_linear() {
+    let h = highlighter();
+    let mut options = HighlightOptions::new("javascript", "github-dark");
+    options.transformers = vec![Transformer::NotationDiff];
+    assert_linear("spaces in a comment", 4_000, |n| {
+        let code = format!("// {}x [!code ++]", " ".repeat(n));
+        h.code_to_html(&code, &options).unwrap();
+    });
+}
+
+#[test]
 fn notation_word_outside_the_basic_plane_terminates() {
     let h = highlighter();
     let mut options = HighlightOptions::new("javascript", "github-dark");
@@ -217,4 +271,31 @@ fn notation_word_outside_the_basic_plane_terminates() {
         .code_to_html("// [!code word:🦀]\nconst c = '🦀🦀'", &options)
         .unwrap();
     assert_eq!(html.matches("highlighted-word").count(), 2);
+}
+
+#[test]
+fn remove_comments_from_deep_nesting_is_linear() {
+    // Copying the scopes of each token took 586 MB for 4,000 lines.
+    let h = highlighter();
+    let mut options = HighlightOptions::new("json", "github-dark");
+    options.transformers = vec![Transformer::RemoveComments];
+    assert_linear("nested lines without comments", 1_000, |n| {
+        h.code_to_html(&"[\n".repeat(n), &options).unwrap();
+    });
+}
+
+#[test]
+fn indent_guides_on_empty_lines_are_bounded() {
+    let mut options = HighlightOptions::new("json", "github-dark");
+    options.transformers = vec![Transformer::RenderIndentGuides];
+    let h = highlighter();
+    let guides = |level: usize| {
+        let indented = "\t".repeat(level) + "1";
+        let html = h
+            .code_to_html(&format!("{indented}\n\n{indented}"), &options)
+            .unwrap();
+        html.matches("--indent-offset").count()
+    };
+    assert_eq!(guides(100), 100);
+    assert_eq!(guides(1_000), 100);
 }

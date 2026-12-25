@@ -1,0 +1,6 @@
+?oQ{1,3-5} /a/ {indent:4}
+const a = 1 // [!code ++]
+// [!code hl:2] [!code word:a:1]
+    if (a) { /* [!code focus] */
+
+	f(a) // note [!code error] [\!code --]

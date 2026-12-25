@@ -14,6 +14,8 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -21,7 +23,7 @@ use crate::error::{Error, Result};
 use crate::grammar::is_js_whitespace;
 use crate::highlighter::Highlighter;
 use crate::html::{escape_attribute, escape_text};
-use crate::onig::{Regex, OPTION_IGNORECASE, OPTION_NONE};
+use crate::onig::{Captures, Regex, OPTION_IGNORECASE, OPTION_NONE};
 use crate::options::{HighlightOptions, Transformer};
 use crate::tokens::{BorrowedTokens, HighlightedCode, HighlightedLine, LineNode, Span, Token};
 
@@ -277,7 +279,9 @@ macro_rules! static_regex {
     };
 }
 
-static_regex!(re_notation, r"#?\s*\[!code\b(?:\\.|[^\]])*\]", true);
+// The notations below match from their `[`. Shiki's regexes start with `#?\s*`,
+// which reads a run of spaces again from each of them: see `notations`.
+static_regex!(re_notation, r"\[!code\b(?:\\.|[^\]])*\]", true);
 static_regex!(re_v3_end_prefix, r"(?://|#|;{1,2}|%{1,2}|--)(\s*)\z", false);
 static_regex!(
     re_line_comment_prefix,
@@ -292,14 +296,65 @@ static_regex!(
     false
 );
 static_regex!(re_star_comment, r"\A(\*)(.+)\z", false);
-static_regex!(re_diff, r"#?\s*\[!code (\+\+|--)(:\d+)?\]", true);
-static_regex!(re_highlight, r"#?\s*\[!code (highlight|hl)(:\d+)?\]", true);
-static_regex!(re_focus, r"#?\s*\[!code (focus)(:\d+)?\]", true);
+static_regex!(re_diff, r"\[!code (\+\+|--)(:\d+)?\]", true);
+static_regex!(re_highlight, r"\[!code (highlight|hl)(:\d+)?\]", true);
+static_regex!(re_focus, r"\[!code (focus)(:\d+)?\]", true);
 static_regex!(
     re_error_level,
-    r"#?\s*\[!code (error|warning|info)(:\d+)?\]",
+    r"\[!code (error|warning|info)(:\d+)?\]",
     true
 );
+
+/// The successive matches of a notation `regex` in `text`: the start, the end
+/// and the groups. A match starts with the spaces before its `[`, and with a
+/// `#` before them if `hash`.
+fn notations<'t>(
+    regex: &'t Regex,
+    text: &'t str,
+    hash: bool,
+) -> impl Iterator<Item = (usize, usize, Captures<'t>)> {
+    let mut last = 0;
+    regex.captures_iter(text).map(move |caps| {
+        let (start, end) = caps.pos(0).unwrap();
+        let before = text[last..start].trim_end_matches(is_js_whitespace);
+        let before = before.strip_suffix('#').filter(|_| hash).unwrap_or(before);
+        let start = last + before.len();
+        last = end;
+        (start, end, caps)
+    })
+}
+
+/// `text` without the first `count` matches of [`notations`].
+fn remove_notations(regex: &Regex, text: &str, hash: bool, count: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (start, end, _) in notations(regex, text, hash).take(count) {
+        out.push_str(&text[last..start]);
+        last = end;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// The lines that notations of one class, or of one word, already changed:
+/// doing it again changes nothing. Comments come from top to bottom, so one
+/// range is enough to visit each line once when every line has a notation.
+#[derive(Default)]
+struct Covered(Range<usize>);
+
+impl Covered {
+    /// Adds `lines` and returns the ones to change.
+    fn add(&mut self, lines: Range<usize>) -> Range<usize> {
+        if (self.0.start..=self.0.end).contains(&lines.start) {
+            let new = self.0.end..lines.end.max(self.0.end);
+            self.0.end = new.end;
+            new
+        } else {
+            self.0 = lines.clone();
+            lines
+        }
+    }
+}
 
 /// `matchToken`: the prefix (with the leading spaces), body and suffix of a
 /// comment token.
@@ -365,11 +420,7 @@ fn split_comment(text: &str) -> Vec<&str> {
     pieces
 }
 
-static_regex!(
-    re_word,
-    r"\s*\[!code word:((?:\\.|[^:\]])+)(:\d+)?\]",
-    false
-);
+static_regex!(re_word, r"\[!code word:((?:\\.|[^:\]])+)(:\d+)?\]", false);
 static_regex!(re_meta_words, r"/((?:\\.|[^/])+)/", false);
 static_regex!(re_meta_lines, r"\{([\d,-]+)\}", false);
 static_regex!(re_indent_meta, r"\{indent:(\d+|false)\}", false);
@@ -421,6 +472,10 @@ fn is_value(node: &Node<'_>, value: &str) -> bool {
         Node::Text(_) => false,
     }
 }
+
+/// The most indent guides on an empty line. Shiki has no limit, and 6 KB of
+/// tabs and empty lines give 243 MB of HTML.
+const MAX_EMPTY_LINE_GUIDES: usize = 100;
 
 impl<'t> Tree<'t> {
     fn line_ids(&self) -> Vec<usize> {
@@ -561,25 +616,22 @@ impl<'t> Tree<'t> {
         on_match: &OnMatch<'_>,
     ) {
         let lines = self.line_ids();
-        let mut to_remove = Vec::new();
+        let mut to_remove = HashSet::new();
+        let mut covered: HashMap<String, Covered> = HashMap::new();
         for comment in comments.iter_mut() {
             if comment.info[1].is_empty() {
                 continue;
             }
-            let Some(mut line_idx) = lines.iter().position(|&l| l == comment.line) else {
+            let Some(mut line_idx) = lines.binary_search(&comment.line).ok() else {
                 // Shiki would index line -1 here; it cannot happen, since a
                 // removed line's comment is emptied first.
                 continue;
             };
-            let rest = re_notation().remove_all(&comment.info[1]);
-            let rest = if global {
-                regex.remove_all(&rest)
-            } else {
-                match regex.find(&rest) {
-                    Some((start, end)) => format!("{}{}", &rest[..start], &rest[end..]),
-                    None => rest,
-                }
-            };
+            // Only the word notation is not global, and it takes no `#`.
+            let hash = global;
+            let count = if global { usize::MAX } else { 1 };
+            let rest = remove_notations(re_notation(), &comment.info[1], true, usize::MAX);
+            let rest = remove_notations(regex, &rest, hash, count);
             if comment.is_line_comment_only && js_trim(&rest).is_empty() {
                 line_idx += 1;
             }
@@ -587,12 +639,11 @@ impl<'t> Tree<'t> {
             let mut body = String::with_capacity(comment.info[1].len());
             let mut last = 0;
             let source = std::mem::take(&mut comment.info[1]);
-            for caps in regex.captures_iter(&source) {
-                let (start, end) = caps.pos(0).unwrap();
+            for (start, end, caps) in notations(regex, &source, hash).take(count) {
                 body.push_str(&source[last..start]);
                 last = end;
                 replaced = true;
-                let count = |default: usize| {
+                let line_count = |default: usize| {
                     caps.at(2)
                         .map_or(default, |r| r[1..].parse::<usize>().unwrap_or(usize::MAX))
                 };
@@ -601,8 +652,9 @@ impl<'t> Tree<'t> {
                         let name = caps.at(1).unwrap_or("");
                         let class = class_map.iter().find(|(k, _)| *k == name).map(|(_, c)| *c);
                         if let Some(class) = class {
-                            let end_line = line_idx.saturating_add(count(1)).min(lines.len());
-                            for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                            let end_line = line_idx.saturating_add(line_count(1)).min(lines.len());
+                            let covered = covered.entry(class.to_owned()).or_default();
+                            for &line in &lines[covered.add(line_idx..end_line)] {
                                 add_class(&mut self.lines[line].attrs, class);
                             }
                         }
@@ -610,8 +662,15 @@ impl<'t> Tree<'t> {
                     }
                     OnMatch::Word => {
                         let word = unescape(caps.at(1).unwrap_or(""));
-                        let end_line = line_idx.saturating_add(count(lines.len())).min(lines.len());
-                        for &line in lines.get(line_idx..end_line).unwrap_or(&[]) {
+                        let end_line = line_idx
+                            .saturating_add(line_count(lines.len()))
+                            .min(lines.len());
+                        // The comment's own line is not covered: the word is
+                        // not highlighted in the comment itself.
+                        let own = line_idx..end_line.min(line_idx + 1);
+                        let others = covered.entry(word.clone()).or_default();
+                        let others = others.add(own.end..end_line);
+                        for &line in lines[own].iter().chain(&lines[others]) {
                             let mut next_id = self.next_id;
                             highlight_word_in_line(
                                 &mut self.lines[line],
@@ -623,9 +682,6 @@ impl<'t> Tree<'t> {
                             self.next_id = next_id;
                         }
                     }
-                }
-                if !global {
-                    break;
                 }
             }
             body.push_str(&source[last..]);
@@ -643,7 +699,7 @@ impl<'t> Tree<'t> {
             comment.info[1] = if is_empty { String::new() } else { body };
             let line = comment.line;
             if is_empty && comment.is_line_comment_only {
-                to_remove.push(line);
+                to_remove.insert(line);
             } else if is_empty && comment.is_jsx_style {
                 if let Some(i) = self.span_index(line, comment.token) {
                     let from = i.saturating_sub(1);
@@ -676,15 +732,17 @@ impl<'t> Tree<'t> {
                 }
             }
         }
-        for line in to_remove {
-            if let Some(index) = self.children.iter().position(|&c| c == Child::Line(line)) {
-                let len = if self.children.get(index + 1) == Some(&Child::Newline) {
-                    2
-                } else {
-                    1
+        if !to_remove.is_empty() {
+            // Each line goes with the line break after it.
+            let mut after_removed = false;
+            self.children.retain(|child| {
+                let removed = match child {
+                    Child::Line(line) => to_remove.contains(line),
+                    Child::Newline => after_removed,
                 };
-                self.children.drain(index..index + len);
-            }
+                after_removed = removed && *child != Child::Newline;
+                !removed
+            });
         }
     }
 
@@ -707,7 +765,7 @@ impl<'t> Tree<'t> {
             };
             let ranges = indent_ranges(&blanks, indent);
             for (empty, empty_level) in empty_lines.drain(..) {
-                let count = ranges.len().min(empty_level + 1);
+                let count = ranges.len().min(empty_level + 1).min(MAX_EMPTY_LINE_GUIDES);
                 let guides = (0..count).map(|i| {
                     Node::El(El {
                         id: 0,
@@ -925,7 +983,7 @@ fn parse_meta_words(meta: &str) -> Vec<String> {
 }
 
 /// A decoration of `transformerMetaWordHighlight`, in UTF-16 offsets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Decoration {
     start: usize,
     end: usize,
@@ -1026,6 +1084,8 @@ fn apply_decorations(tree: &mut Tree<'_>, code: &str, decorations: &[Decoration]
     }
     let mut sorted = decorations.to_vec();
     sorted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
+    // A word given twice decorates the same places: once is enough.
+    sorted.dedup();
     // `verifyIntersections`, which compares every pair. Non-empty decorations
     // that do not overlap never intersect, and need no pair checked.
     let disjoint = sorted.iter().all(|d| d.start < d.end)
@@ -1617,6 +1677,8 @@ pub(crate) fn tokens_to_lines(
     options: &HighlightOptions,
 ) -> Result<HighlightedCode> {
     if options.transformers.is_empty() {
+        // What `transform` gives without transformers, 10% faster. A test in
+        // `tests/transformers.rs` keeps the two alike.
         let class = format!("shiki {}", result.theme_name);
         let style = options.root_style.then(|| {
             result

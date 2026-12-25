@@ -17,6 +17,7 @@ const HAS_CLOCK: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown")
 
 pub(crate) use compile::GrammarLookup;
 use compile::Injection;
+use matcher::Names;
 use raw::RawGrammar;
 pub(crate) use rule::is_js_whitespace;
 use rule::{RegExpSource, Rule, RuleId, RuleKind, END_RULE_ID, WHILE_RULE_ID};
@@ -96,6 +97,11 @@ fn standard_token_type(scope: &str) -> u8 {
     TOKEN_TYPE_NOT_SET
 }
 
+/// Whether `transformerRemoveComments` takes `scope` for a comment.
+fn is_comment(scope: &str) -> bool {
+    scope.starts_with("comment")
+}
+
 // ---------------------------------------------------------------------------
 // Scope stacks and the state stack
 // ---------------------------------------------------------------------------
@@ -110,6 +116,20 @@ pub(crate) struct AttributedScopeStack {
     attributes: TokenAttributes,
     /// Attributes for the other themes, in order.
     more_attributes: Box<[TokenAttributes]>,
+    /// Whether this scope or one below it is a comment.
+    pub is_comment: bool,
+    /// The injections that apply here, for a grammar that has some.
+    injections: Option<Rc<InjectionState>>,
+}
+
+/// Which injections apply to a scope stack. Kept with each stack, since
+/// matching the selectors again would read all of it.
+#[derive(Debug)]
+struct InjectionState {
+    /// How many names of each of [`Grammar::injection_names`] are matched.
+    matched: Box<[usize]>,
+    /// Whether each of [`Grammar::injections`] applies.
+    applies: Box<[bool]>,
 }
 
 impl AttributedScopeStack {
@@ -117,6 +137,7 @@ impl AttributedScopeStack {
         scope_name: &str,
         attributes: &[TokenAttributes],
         themes: &[&TextMateTheme],
+        grammar: &Grammar,
     ) -> Rc<Self> {
         let scope_path = Rc::new(ScopeStack {
             parent: None,
@@ -131,6 +152,8 @@ impl AttributedScopeStack {
             attributes: merged.next().unwrap_or_default(),
             more_attributes: merged.collect(),
             scope_path,
+            is_comment: is_comment(scope_name),
+            injections: grammar.injection_state(None, scope_name),
         })
     }
 
@@ -138,6 +161,7 @@ impl AttributedScopeStack {
         self: &Rc<Self>,
         scope_path: Option<&str>,
         themes: &[&TextMateTheme],
+        grammar: &Grammar,
     ) -> Rc<Self> {
         let Some(scope_path) = scope_path else {
             return self.clone();
@@ -166,6 +190,8 @@ impl AttributedScopeStack {
                 scope_path: new_path,
                 attributes,
                 more_attributes,
+                is_comment: result.is_comment || is_comment(scope),
+                injections: grammar.injection_state(result.injections.as_ref(), scope),
             });
         }
         result
@@ -184,7 +210,8 @@ impl AttributedScopeStack {
         self.attributes == other.attributes && self.more_attributes == other.more_attributes
     }
 
-    /// The scope names, outermost first.
+    /// The scope names, outermost first. A stack can be as deep as the code
+    /// is long, so do not collect them for each token.
     pub fn scope_names(&self) -> Vec<&str> {
         self.scope_path.segments()
     }
@@ -329,8 +356,8 @@ impl StateStack {
 pub(crate) struct RawToken {
     pub start: usize,
     pub attributes: TokenAttributes,
-    /// Scope names, filled only when scopes were requested.
-    pub scopes: Option<Vec<String>>,
+    /// The scopes, filled only when they were requested.
+    pub scopes: Option<Rc<AttributedScopeStack>>,
 }
 
 /// A token produced for several themes at once: its boundaries are those of
@@ -390,7 +417,7 @@ impl LineTokens<'_> {
         tokens.push(RawToken {
             start,
             attributes,
-            scopes: self.with_scopes.then(|| scope_names(scopes)),
+            scopes: self.with_scopes.then(|| scopes.clone()),
         });
     }
 
@@ -418,20 +445,12 @@ impl LineTokens<'_> {
                 tokens.push(RawToken {
                     start: shared.start,
                     attributes,
-                    scopes: self.with_scopes.then(|| scope_names(&shared.scopes)),
+                    scopes: self.with_scopes.then(|| shared.scopes.clone()),
                 });
             }
             finish_tokens(tokens, stack, index, line_length, self.with_scopes);
         }
     }
-}
-
-fn scope_names(scopes: &AttributedScopeStack) -> Vec<String> {
-    scopes
-        .scope_names()
-        .into_iter()
-        .map(str::to_string)
-        .collect()
 }
 
 #[inline]
@@ -450,7 +469,7 @@ fn finish_tokens(
         tokens.push(RawToken {
             start: 0,
             attributes: scopes.attributes(theme),
-            scopes: with_scopes.then(|| scope_names(scopes)),
+            scopes: with_scopes.then(|| scopes.clone()),
         });
     }
 }
@@ -522,6 +541,7 @@ pub(crate) struct Grammar {
     rules: Vec<Rule>,
     root_id: RuleId,
     injections: Vec<Injection>,
+    injection_names: Vec<Names>,
     fixed_scanners: Box<[[OnceLock<Box<ScannerSet>>; 2]]>,
     dynamic_scanners: Mutex<HashMap<ScannerKey, Arc<ScannerSet>>>,
     /// Compiled patterns, shared by every scanner of the grammar.
@@ -596,6 +616,7 @@ impl Grammar {
             rules: compiled.rules,
             root_id: compiled.root_id,
             injections: compiled.injections,
+            injection_names: compiled.injection_names,
             fixed_scanners,
             dynamic_scanners: Mutex::default(),
             patterns: PatternCache::default(),
@@ -608,6 +629,32 @@ impl Grammar {
 
     fn is_while(&self, id: RuleId) -> bool {
         matches!(self.rule(id).kind, RuleKind::BeginWhile { .. })
+    }
+
+    /// The injections that apply once `scope` is pushed on a stack with the
+    /// state `parent`, or `None` if the grammar has no injection.
+    fn injection_state(
+        &self,
+        parent: Option<&Rc<InjectionState>>,
+        scope: &str,
+    ) -> Option<Rc<InjectionState>> {
+        if self.injections.is_empty() {
+            return None;
+        }
+        let names = &self.injection_names;
+        let mut matched = match parent {
+            Some(parent) => parent.matched.clone(),
+            None => vec![0; names.len()].into(),
+        };
+        let changed = matcher::push_scope(names, &mut matched, scope);
+        if let Some(parent) = parent.filter(|_| !changed) {
+            return Some(parent.clone());
+        }
+        let applies = self.injections.iter();
+        let applies = applies
+            .map(|injection| injection.matcher.matches(names, &matched))
+            .collect();
+        Some(Rc::new(InjectionState { matched, applies }))
     }
 
     /// Port of `collectPatterns`, guarded against include cycles.
@@ -755,7 +802,7 @@ impl Grammar {
                 let root_scope = self.rule(self.root_id).get_name(None, None);
                 let scopes = match &root_scope {
                     Some(name) => {
-                        AttributedScopeStack::create_root(name, &default_attributes, themes)
+                        AttributedScopeStack::create_root(name, &default_attributes, themes, self)
                     }
                     None => Rc::new(AttributedScopeStack {
                         scope_path: Rc::new(ScopeStack {
@@ -764,6 +811,8 @@ impl Grammar {
                         }),
                         attributes: default_attributes[0],
                         more_attributes: default_attributes[1..].into(),
+                        is_comment: false,
+                        injections: self.injection_state(None, "unknown"),
                     }),
                 };
                 let state = Rc::new(StateStack {
@@ -878,7 +927,7 @@ impl Ctx<'_> {
         if let Some((_, _, child)) = children.iter().find(|(p, _, _)| &**p == path) {
             return child.clone();
         }
-        let child = base.push_attributed(Some(path), self.themes);
+        let child = base.push_attributed(Some(path), self.themes, self.grammar);
         // Scope names can come from captures, so a parent may see many: keep
         // the lookup short rather than complete.
         if children.len() < MAX_CACHED_PUSHES {
@@ -1218,12 +1267,12 @@ impl Ctx<'_> {
         allow_g: bool,
     ) -> Option<(MatchResult, bool)> {
         let mut best: Option<(MatchResult, i32)> = None;
-        let scopes = stack.content_name_scopes_list.scope_names();
-        for injection in &self.grammar.injections {
+        let state = stack.content_name_scopes_list.injections.as_ref()?;
+        for (injection, &applies) in self.grammar.injections.iter().zip(&state.applies) {
             if self.should_stop() {
                 return None;
             }
-            if !injection.matcher.matches(&scopes) {
+            if !applies {
                 continue;
             }
             let scanner = self.grammar.scanner(
