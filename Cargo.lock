@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "oxlight"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "ferroni",
  "miniz_oxide",
