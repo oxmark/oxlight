@@ -7,7 +7,7 @@
 
 Syntax highlighting with TextMate grammars and VS Code themes, in Rust.
 
-**Documentation:** [oxmark.cigalis.fr](https://oxmark.cigalis.fr/rust/oxlight), with a [migration guide from Shiki](https://oxmark.cigalis.fr/migrate/shiki). API reference on [docs.rs](https://docs.rs/oxlight).
+**Documentation:** [oxmark.org](https://oxmark.org/rust/oxlight), with a [migration guide from Shiki](https://oxmark.org/migrate/shiki). API reference on [docs.rs](https://docs.rs/oxlight).
 
 oxlight is a port of [Shiki](https://shiki.style). It reads the same language
 and theme JSON files as Shiki, and produces the same HTML, byte for byte.
